@@ -74,9 +74,11 @@ object Voice {
         try {
             t.setAudioAttributes(
                 AudioAttributes.Builder()
-                    // Media usage stays audible on the loudspeaker; the assistant channel gets ducked
-                    // or routed to the earpiece the moment a call connects, so the confirmation was silent.
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    // Les (2026-11-29): during a RING, USAGE_MEDIA was still routed to the EARPIECE (he had to
+                    // hold the phone to his ear to hear "who's calling"). USAGE_ALARM is ALWAYS sent to the
+                    // loudspeaker, is never routed to the earpiece, and is not ducked under the ringtone — so
+                    // Friday's readout cuts through loud and clear, on the speaker, every time she talks.
+                    .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
