@@ -99,7 +99,7 @@ object Voice {
     // Les's rule (2026-11-29): whenever Friday TALKS she must come out the LOUDSPEAKER, not the muffled
     // earpiece — including the "who's calling?" readout during a ring. Route media to the built-in speaker
     // and force speakerphone on right before each utterance. (MODIFY_AUDIO_SETTINGS is held.)
-    private fun forceSpeaker() {
+    fun forceSpeaker() {
         val am = appCtx?.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
         try {
             if (android.os.Build.VERSION.SDK_INT >= 31) {

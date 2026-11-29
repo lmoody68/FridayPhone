@@ -846,6 +846,7 @@ class ListenerService : Service() {
         if (voiceGateBypass && !VoiceLock.isLes(lastSpk))
             Log.i(TAG, "voiceprint-bypass (${if (ringCallControl) "ring" else "in-call hangup"}): acting despite score=${VoiceLock.score(lastSpk)} (call-audio garble): \"$text\"")
         if (VoiceLock.isEnrolled()) Log.i(TAG, "accepted (voiceprint: Les, score=${VoiceLock.score(lastSpk)}): \"$text\"")
+        Voice.forceSpeaker()   // Les (2026-11-29): the instant you activate Friday, the speaker comes on so EVERY reply is loud & clear
         // "Friday, tell Claude/Jarvis <message>" → open-dictation relay (only Les reaches here when enrolled).
         if (!relayMode && text.contains("friday") &&
             (text.contains("tell claude") || text.contains("message claude") || text.contains("tell cloud") ||
