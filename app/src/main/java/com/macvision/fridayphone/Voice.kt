@@ -23,6 +23,7 @@ object Voice {
 
     private var tts: TextToSpeech? = null
     @Volatile private var ready = false
+    @Volatile private var appCtx: Context? = null
     private val pending = ArrayList<String>()
 
     // Half-duplex ("one mouth"): while Friday is speaking — plus a short tail for the speaker echo to
@@ -35,6 +36,7 @@ object Voice {
     fun isSpeaking(): Boolean = speakingNow || SystemClock.elapsedRealtime() < quietUntil
 
     fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
         if (tts != null) return
         initWith(ctx.applicationContext, GOOGLE_TTS)
     }
@@ -94,9 +96,25 @@ object Voice {
         utter(text)
     }
 
+    // Les's rule (2026-11-29): whenever Friday TALKS she must come out the LOUDSPEAKER, not the muffled
+    // earpiece — including the "who's calling?" readout during a ring. Route media to the built-in speaker
+    // and force speakerphone on right before each utterance. (MODIFY_AUDIO_SETTINGS is held.)
+    private fun forceSpeaker() {
+        val am = appCtx?.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                am.availableCommunicationDevices
+                    .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    ?.let { am.setCommunicationDevice(it) }
+            }
+            @Suppress("DEPRECATION") am.isSpeakerphoneOn = true
+        } catch (_: Exception) {}
+    }
+
     private fun utter(text: String) {
         speakingNow = true   // close the gap before onStart fires so scan() ignores the very first word
         quietUntil = SystemClock.elapsedRealtime() + 2500L
+        forceSpeaker()       // Les: Friday's voice must be on the loudspeaker whenever she speaks
         try { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "friday") } catch (_: Exception) { speakingNow = false }
     }
 

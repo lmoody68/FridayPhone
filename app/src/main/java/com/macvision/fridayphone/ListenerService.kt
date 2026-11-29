@@ -116,6 +116,11 @@ class ListenerService : Service() {
     // Reverse map (last-10-digits -> best display name) so "who's calling?" can name a known number
     // even when the ring screen shows only digits. On-device only, never leaves the phone.
     @Volatile private var reverseContactMap: Map<String, String> = emptyMap()
+    // Known non-contact callers (our own agents) so "who's calling?" names them even if not saved as contacts.
+    private val knownCallers: Map<String, String> = mapOf(
+        "3148877746" to "Jarvis",      // JARVIS's Twilio line (TWILIO_FROM)
+        "3147883884" to "Friday"       // Friday's dedicated line
+    )
     private val callHandler = Handler(Looper.getMainLooper())
     @Volatile private var pendingCallNumber: String? = null
     @Volatile private var pendingCallName: String? = null
@@ -962,7 +967,9 @@ class ListenerService : Service() {
         val letters = raw.count { it.isLetter() }
         // Mostly digits -> a number. Name it from contacts if we know it, else read the digits.
         if (digits.length >= 7 && letters <= 2) {
-            reverseContactMap[last10(raw)]?.let { return "It's $it, sir." }
+            val l10 = last10(raw)
+            knownCallers[l10]?.let { return "It's $it, sir." }           // our own agents (Jarvis / Friday)
+            reverseContactMap[l10]?.let { return "It's $it, sir." }
             return "It's a number I don't recognize: ${spokenDigits(digits)}."
         }
         // Otherwise it's the name the dialer already resolved on screen.
