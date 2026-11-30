@@ -21,6 +21,8 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Resolve + launch any installed app by name ("Friday launch VLC"). Personal sideloaded app. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- "Friday, what's the weather?" — last-known COARSE location for the local forecast. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <application
         android:allowBackup="true"

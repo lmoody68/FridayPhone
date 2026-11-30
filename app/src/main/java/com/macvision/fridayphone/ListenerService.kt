@@ -525,9 +525,10 @@ class ListenerService : Service() {
         callHandler.postDelayed({ restoreAudio() }, 1500)
     }
 
-    // Rolling ~6s PCM ring buffer of the idle mic, so a one-shot "Friday play X" can be re-transcribed by Whisper.
+    // Rolling ~4s PCM ring buffer of the idle mic, so a one-shot "Friday play X" can be re-transcribed by
+    // Whisper. Kept short so it holds the command, not a run of prior conversation.
     private val ringLock = Any()
-    private val ring = ShortArray(SAMPLE_RATE.toInt() * 6)
+    private val ring = ShortArray(SAMPLE_RATE.toInt() * 4)
     private var ringPos = 0
     private var ringFilled = false
     private fun appendRing(buf: ShortArray, n: Int) {
@@ -979,6 +980,22 @@ class ListenerService : Service() {
                 handleGeneralCommand(text); return
             }
         }
+        // ── SPOKEN-ANSWER QUERIES (idle): "Friday what time is it / what's the weather / what's the date" ──
+        // No argument to transcribe → answered straight from on-device recognition (time/date offline;
+        // weather via last-known location + Open-Meteo). Placed AFTER the verb block so "play ... time" = music.
+        if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday") &&
+            (text.contains("weather") || text.contains("temperature") || text.contains("how hot") ||
+             text.contains("how cold") || text.contains(" time") || text.contains("the time") ||
+             text.contains(" date") || text.contains("what day"))) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastGeneral < COOLDOWN_MS) { Log.i(TAG, "query cooldown: \"$text\""); return }
+            lastGeneral = now
+            Log.i(TAG, "query: \"$text\"")
+            duckAudio()
+            QueryHandler.handle(applicationContext, text) { s -> Voice.say(s) }
+            callHandler.postDelayed({ restoreAudio() }, 5000)
+            return
+        }
         // Awaiting confirmation of an outbound call → ONLY a clean, SHORT yes/no matters. A salad
         // (Friday's own prompt echoed, or ambient) must never confirm. Never auto-dial.
         if (pendingCallNumber != null) {
@@ -1281,6 +1298,14 @@ class ListenerService : Service() {
             "friday open", "hey friday open", "friday start", "hey friday start",
             "friday go to", "hey friday go to", "friday search", "hey friday search",
             "friday google", "hey friday google", "friday look up", "hey friday look up",
+            // spoken-answer queries (time / date / weather)
+            "friday what time is it", "friday what's the time", "friday the time", "friday what time",
+            "hey friday what time is it", "hey friday what's the time",
+            "friday what's the date", "friday what day is it", "friday the date",
+            "hey friday what's the date", "hey friday what day is it",
+            "friday what's the weather", "friday weather", "friday how's the weather", "friday the weather",
+            "friday what's the temperature", "friday temperature",
+            "hey friday what's the weather", "hey friday weather", "hey friday how's the weather",
             "[unk]"
         )
 
