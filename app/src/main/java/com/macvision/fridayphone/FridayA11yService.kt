@@ -376,28 +376,31 @@ class FridayA11yService : AccessibilityService() {
         if (query.isBlank()) return
         val h = android.os.Handler(android.os.Looper.getMainLooper())
         Log.i(ListenerService.TAG, "VLC nav start for '$query'")
-        // VLC opens to the Browse root (Favorites + Storages). Go straight into the SD card → Music → artist.
+        // VLC opens to the Browse root. Path: MAC SD Card → Music → <artist> → Play. Each level is a
+        // scroll-find (taps when the target scrolls into view), which also absorbs slow SD-card loads.
         h.postDelayed({
             val sd = tapByKeys(listOf("mac sd card", "sd card"), VLC); Log.i(ListenerService.TAG, "VLC MAC SD Card=$sd")
             h.postDelayed({
-                val mu = tapByKeys(listOf("music"), VLC); Log.i(ListenerService.TAG, "VLC Music=$mu")
-                h.postDelayed({ scrollToAndPlay(query.lowercase(), h, 0) }, 2600)
-            }, 2800)   // the SD card "Discovering…" scan can be slow to render the folder list
-        }, 2200)
+                scrollFindTap("music", h, 0, "Music") {
+                    h.postDelayed({
+                        scrollFindTap(query.lowercase(), h, 0, "artist") {
+                            h.postDelayed({
+                                val played = tapByExactDesc(listOf("play", "play all"), VLC) || tapFirstMedia()
+                                Log.i(ListenerService.TAG, "VLC play=$played")
+                            }, 1800)
+                        }
+                    }, 2600)   // Music folder load
+                }
+            }, 3200)   // SD card "Discovering…" can be slow
+        }, 2400)
     }
 
-    private fun scrollToAndPlay(artist: String, h: android.os.Handler, tries: Int) {
-        if (tapByKeys(listOf(artist), VLC)) {
-            Log.i(ListenerService.TAG, "VLC entered artist '$artist'")
-            h.postDelayed({
-                val played = tapByExactDesc(listOf("play", "play all"), VLC) || tapByKeys(listOf("play"), VLC) || tapFirstMedia()
-                Log.i(ListenerService.TAG, "VLC play=$played")
-            }, 1700)
-            return
-        }
-        if (tries >= 14) { Log.i(ListenerService.TAG, "VLC artist '$artist' not found after scrolling"); return }
+    /** Scroll a VLC list until a row matching [key] is visible, tap it, then run [onFound]. */
+    private fun scrollFindTap(key: String, h: android.os.Handler, tries: Int, label: String, onFound: () -> Unit) {
+        if (tapByKeys(listOf(key), VLC)) { Log.i(ListenerService.TAG, "VLC $label '$key' tapped (try $tries)"); onFound(); return }
+        if (tries >= 18) { Log.i(ListenerService.TAG, "VLC $label '$key' not found after scrolling"); return }
         scrollForward(VLC)
-        h.postDelayed({ scrollToAndPlay(artist, h, tries + 1) }, 650)
+        h.postDelayed({ scrollFindTap(key, h, tries + 1, label, onFound) }, 650)
     }
 
     private fun tapFirstMedia(): Boolean {
