@@ -1001,6 +1001,16 @@ class ListenerService : Service() {
              text.contains("tell jarvis") || text.contains("message jarvis"))) {
             handleRelayCommand(if (text.contains("jarvis")) "jarvis" else "claude"); return
         }
+        // ── MEDIA CONTROLS (idle): pause / resume / next / previous / volume / stop — fixed phrases,
+        //    answered straight from on-device recognition. Drives whatever's playing (VLC, etc.).
+        if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday")) {
+            val m = MediaControl.handle(applicationContext, text)
+            if (m != null) {
+                Log.i(TAG, "media control: \"$text\"")
+                if (m.isNotEmpty()) { Voice.forceSpeaker(); Voice.say(m) }
+                return
+            }
+        }
         // ── GENERAL ASSISTANT COMMANDS (idle only): "Friday play / launch / open / go to / search …" ──
         // Only Les reaches here (the voiceprint gate is above). Never during a call/ring or a pending dial —
         // call control owns those states. The ARGUMENT (artist/app/url) is re-transcribed by Whisper.
@@ -1342,6 +1352,19 @@ class ListenerService : Service() {
             "friday what's the weather", "friday weather", "friday how's the weather", "friday the weather",
             "friday what's the temperature", "friday temperature",
             "hey friday what's the weather", "hey friday weather", "hey friday how's the weather",
+            // media controls (pause / resume / next / previous / volume / stop / mute)
+            "friday pause", "friday pause the music", "friday pause the song", "hey friday pause",
+            "friday resume", "friday unpause", "friday continue", "friday keep playing", "hey friday resume",
+            "friday next", "friday next song", "friday next track", "friday skip", "friday skip the song",
+            "hey friday next", "hey friday skip", "hey friday next song",
+            "friday previous", "friday previous song", "friday last song", "friday go back a song",
+            "hey friday previous", "hey friday last song",
+            "friday volume up", "friday turn it up", "friday louder", "friday turn up the volume",
+            "hey friday volume up", "hey friday turn it up", "hey friday louder",
+            "friday volume down", "friday turn it down", "friday quieter", "friday turn down the volume",
+            "hey friday volume down", "hey friday turn it down", "hey friday quieter",
+            "friday stop the music", "friday stop music", "friday stop the song", "hey friday stop the music",
+            "friday mute", "friday unmute", "hey friday mute",
             "[unk]"
         )
 
