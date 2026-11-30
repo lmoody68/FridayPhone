@@ -6,13 +6,12 @@ import android.net.Uri
 import android.util.Log
 
 /**
- * Friday's "general assistant" brain. Turns a transcribed natural-language command (from the Whisper
- * server, or the on-device Vosk fallback) into a real phone action — launch an app, open a website in
- * Chrome, or play music in VLC.
+ * Friday's "general assistant" brain. Turns a transcribed command (Whisper, or on-device Vosk fallback)
+ * into a real phone action — launch an app, open a website in Chrome, or play music in VLC.
  *
- * Whisper returns NATURAL text — capitalized, punctuated, and it mishears "launch" as "Lunch" — so the
- * parser normalizes hard: lower-cases, drops commas/sentence punctuation (but keeps domain dots), turns a
- * spoken "dot" into ".", strips leading wake/filler words, and fixes known homophones, THEN matches a verb.
+ * Whisper MANGLES words: it hears the wake word "Friday" as "Freddy", "launch" as "Lunch", "Claude" as
+ * "claw". So the parser does NOT trust the wake word's spelling — it scans for the first real command VERB
+ * anywhere in the sentence (skipping a misheard wake word), fixes known homophones, and matches flexibly.
  *
  * Returns a short spoken confirmation, or null if the text wasn't a general command.
  */
@@ -50,48 +49,63 @@ object CommandRouter {
     )
 
     private val TLDS = listOf(".com", ".org", ".net", ".gov", ".edu", ".io", ".co", ".us", ".tv", ".me", ".app", ".ai")
-    private val LEAD = setOf("hey", "friday", "ok", "okay", "hi", "yo", "so")
-    // Whisper homophones for the verbs (heard → intended).
-    private val HOMOPHONE = mapOf("lunch" to "launch", "launch" to "launch", "lunche" to "launch", "goto" to "go")
+    private val LEAD = setOf("hey", "friday", "freddy", "fridays", "ok", "okay", "hi", "yo", "so", "um", "uh")
+    // heard word → command verb (Whisper homophones included).
+    private val VERB_ALIASES = mapOf(
+        "play" to "play", "pay" to "play",
+        "launch" to "launch", "lunch" to "launch", "lunche" to "launch", "launched" to "launch", "run" to "launch",
+        "open" to "open", "opened" to "open", "start" to "open", "started" to "open",
+        "go" to "go", "goto" to "go", "navigate" to "go", "browse" to "go", "visit" to "go",
+        "search" to "search", "google" to "search", "look" to "search", "find" to "search"
+    )
+    // Whisper name homophones (word-boundary replaced in the target).
+    private val NAME_FIX = mapOf("claw" to "claude", "clawed" to "claude", "cloud desktop" to "claude desktop")
+    // Generic words that must NOT alone match an app (so "desktop" doesn't open "Remote Desktop Manager").
+    private val GENERIC = setOf("desktop", "manager", "app", "application", "mobile", "pro", "plus", "the",
+        "google", "phone", "player", "free", "studio", "home")
 
     /** Entry point. Returns a spoken confirmation, or null if this wasn't a general command. */
     fun handle(ctx: Context, raw: String): String? {
         val t = normalize(raw)
         if (t.isBlank()) return null
-        val words = t.split(" ").filter { it.isNotBlank() }.toMutableList()
-        if (words.isEmpty()) return null
-        words[0] = HOMOPHONE[words[0]] ?: words[0]
-        val verb = words[0]
-        var rest = words.drop(1).joinToString(" ")
-        for (f in listOf("to ", "up ", "the ", "a ", "my ", "on ", "website ", "web site ", "over to ")) rest = rest.removePrefix(f)
-        rest = rest.trim()
-        Log.i(TAG, "router parsed verb='$verb' rest='$rest'")
+        val words = t.split(" ").filter { it.isNotBlank() }
+        // Find the FIRST real command verb anywhere (skips a misheard wake word like "freddy").
+        var vi = -1; var verb = ""
+        for ((i, w) in words.withIndex()) { val v = VERB_ALIASES[w]; if (v != null) { vi = i; verb = v; break } }
+        if (vi < 0) { Log.i(TAG, "no command verb in: \"$t\""); return null }
+        var rest = words.drop(vi + 1).joinToString(" ")
+        for (f in listOf("to ", "up ", "the ", "a ", "my ", "on ", "over to ", "website ", "web site ")) rest = rest.removePrefix(f)
+        rest = fixNames(rest.trim())
+        Log.i(TAG, "router parsed verb='$verb' rest='$rest' (from \"$t\")")
         return when (verb) {
             "play" -> playMusic(ctx, rest)
-            "launch", "run" -> launchApp(ctx, rest)
+            "launch" -> launchApp(ctx, rest)
                 ?: if (looksLikeUrl(rest) || SITE_ALIASES.containsKey(rest)) openWebsite(ctx, rest) else null
-            "open", "start" ->
-                if (looksLikeUrl(rest)) openWebsite(ctx, rest)
-                else (launchApp(ctx, rest) ?: openWebsite(ctx, rest))
-            "go", "navigate", "browse", "visit" -> openWebsite(ctx, rest)
-            "search", "google", "look" -> searchWeb(ctx, rest)
+            "open" -> if (looksLikeUrl(rest)) openWebsite(ctx, rest) else (launchApp(ctx, rest) ?: openWebsite(ctx, rest))
+            "go" -> openWebsite(ctx, rest)
+            "search" -> searchWeb(ctx, rest)
             else -> null
         }
     }
 
-    /** lower-case; commas/?!→space; drop a trailing sentence period but keep domain dots; "dot"→"."; strip wake words. */
     private fun normalize(raw: String): String {
-        var t = raw.lowercase()
+        val t = raw.lowercase()
             .replace(",", " ")
             .replace(Regex("[?!\"']+"), " ")
             .replace(Regex("\\.(\\s|$)"), " ")     // sentence/trailing period → space (keeps "nasa.com")
             .replace(Regex("\\bdot\\b"), ".")
-            .replace(Regex("\\s*\\.\\s*"), ".")    // tidy "nasa . com" → "nasa.com"
+            .replace(Regex("\\s*\\.\\s*"), ".")    // "nasa . com" → "nasa.com"
             .replace(Regex("\\s+"), " ")
             .trim()
         val words = t.split(" ").toMutableList()
         while (words.isNotEmpty() && words[0] in LEAD) words.removeAt(0)
         return words.joinToString(" ")
+    }
+
+    private fun fixNames(s: String): String {
+        var r = s
+        for ((k, v) in NAME_FIX) r = r.replace(Regex("\\b" + Regex.escape(k) + "\\b"), v)
+        return r
     }
 
     private fun looksLikeUrl(s: String): Boolean =
@@ -110,8 +124,7 @@ object CommandRouter {
     }
 
     private fun resolveApp(ctx: Context, name: String): String? {
-        // Drop generic descriptors people add ("the Claude desktop app" → "claude desktop").
-        var n = name.trim()
+        var n = fixNames(name.trim())
         for (s in listOf(" application", " app", " the app")) n = n.removeSuffix(s)
         n = n.removePrefix("the ").trim()
         if (n.isBlank()) return null
@@ -124,18 +137,18 @@ object CommandRouter {
                 val label = a.loadLabel(pm).toString().lowercase().trim()
                 if (label.isBlank()) continue
                 val pkg = a.activityInfo?.packageName ?: continue
-                // Score every possible match. "query contains label" is what lets "claude desktop" find "claude".
                 val score = when {
                     label == n -> 100
-                    n.contains(label) && label.length >= 3 -> 80
+                    n.contains(label) && label.length >= 3 -> 80       // "claude desktop" contains label "claude"
                     label.contains(n) && n.length >= 3 -> 70
-                    n.split(" ").any { it.length >= 4 && label.contains(it) } -> 50
+                    // token overlap — but a GENERIC word alone ("desktop") must not match
+                    n.split(" ").any { it.length >= 4 && it !in GENERIC && label.contains(it) } -> 50
                     else -> 0
                 }
                 if (score > bestScore) { bestScore = score; bestPkg = pkg }
             }
             Log.i(TAG, "resolveApp('$n') -> $bestPkg (score=$bestScore)")
-            bestPkg
+            if (bestScore >= 50) bestPkg else null
         } catch (e: Exception) { Log.w(TAG, "resolveApp($n): ${e.message}"); null }
     }
 
@@ -171,8 +184,10 @@ object CommandRouter {
         val raw = target.replace(" ", "")
         if (raw.startsWith("http")) return raw
         SITE_ALIASES[target.trim()]?.let { return it }
+        // "nasa.com" → if the bare name is a known good site, use that (nasa.com is dead; nasa.gov is real).
+        SITE_ALIASES[raw.substringBefore(".")]?.let { return it }
         if (TLDS.any { raw.contains(it) }) return "https://$raw"
-        return "https://www.google.com/search?q=" + Uri.encode(target)   // unknown bare word → search, don't guess a domain
+        return "https://www.google.com/search?q=" + Uri.encode(target)   // unknown bare word → search
     }
 
     private fun spokenSite(target: String): String =

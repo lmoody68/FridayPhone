@@ -254,25 +254,56 @@ class FridayA11yService : AccessibilityService() {
     }
 
     // ── GENERAL APP CONTROL (beyond call screens) — the foundation for voice-driving any app ──
-    /** Tap the first clickable node (optionally restricted to pkgs) whose id/desc/text contains any key. */
-    fun tapByKeys(keys: List<String>, pkgs: List<String> = emptyList()): Boolean {
+    private fun collectRoots(): List<AccessibilityNodeInfo> {
         val roots = ArrayList<AccessibilityNodeInfo>()
         try { rootInActiveWindow?.let { roots.add(it) } } catch (_: Exception) {}
         try { windows?.forEach { w -> try { w.root?.let { roots.add(it) } } catch (_: Exception) {} } } catch (_: Exception) {}
+        return roots
+    }
+
+    /** Tap the first node whose text/desc/id CONTAINS any key (clicking its clickable ancestor if needed —
+     *  VLC's row text lives in a non-clickable child, so we must climb to the clickable row). */
+    fun tapByKeys(keys: List<String>, pkgs: List<String> = emptyList()): Boolean {
         val lower = keys.map { it.lowercase() }
-        for (root in roots) {
-            val n = findEndish(root, lower, pkgs)
+        for (root in collectRoots()) {
+            val n = findContaining(root, lower, pkgs)
             if (n != null && clickNodeOrAncestor(n)) { logClicked("tapByKeys", n); return true }
         }
         return false
     }
 
-    /** Type text into the first editable field found (e.g. VLC's search box). */
+    /** Tap a node whose content-desc EQUALS a key (e.g. the FAB "Play", so we don't hit "Playlists"). */
+    fun tapByExactDesc(keys: List<String>, pkgs: List<String> = emptyList()): Boolean {
+        val lower = keys.map { it.lowercase() }
+        for (root in collectRoots()) {
+            val n = findExactDesc(root, lower, pkgs)
+            if (n != null && clickNodeOrAncestor(n)) { logClicked("tapExactDesc", n); return true }
+        }
+        return false
+    }
+
+    private fun findContaining(node: AccessibilityNodeInfo?, keysLower: List<String>, pkgs: List<String>): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (pkgOk(node, pkgs)) {
+            val hay = ((node.text ?: "").toString() + "|" + (node.contentDescription ?: "") + "|" + (node.viewIdResourceName ?: "")).lowercase()
+            if (keysLower.any { hay.contains(it) }) return node
+        }
+        for (i in 0 until node.childCount) { val r = findContaining(node.getChild(i), keysLower, pkgs); if (r != null) return r }
+        return null
+    }
+
+    private fun findExactDesc(node: AccessibilityNodeInfo?, keysLower: List<String>, pkgs: List<String>): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (pkgOk(node, pkgs)) {
+            val d = node.contentDescription?.toString()?.lowercase()?.trim()
+            if (d != null && keysLower.any { d == it }) return node
+        }
+        for (i in 0 until node.childCount) { val r = findExactDesc(node.getChild(i), keysLower, pkgs); if (r != null) return r }
+        return null
+    }
+
     fun typeText(text: String): Boolean {
-        val roots = ArrayList<AccessibilityNodeInfo>()
-        try { rootInActiveWindow?.let { roots.add(it) } } catch (_: Exception) {}
-        try { windows?.forEach { w -> try { w.root?.let { roots.add(it) } } catch (_: Exception) {} } } catch (_: Exception) {}
-        for (r in roots) {
+        for (r in collectRoots()) {
             val e = firstEditable(r) ?: continue
             return try {
                 val args = android.os.Bundle()
@@ -290,27 +321,72 @@ class FridayA11yService : AccessibilityService() {
         return null
     }
 
+    private fun scrollForward(pkgs: List<String>): Boolean {
+        for (root in collectRoots()) {
+            val s = findScrollable(root, pkgs)
+            if (s != null && s.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return true
+        }
+        return false
+    }
+
+    private fun findScrollable(node: AccessibilityNodeInfo?, pkgs: List<String>): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isScrollable && pkgOk(node, pkgs)) return node
+        for (i in 0 until node.childCount) { val r = findScrollable(node.getChild(i), pkgs); if (r != null) return r }
+        return null
+    }
+
+    /** First clickable row with non-empty text — tapping the first track in an artist folder plays it. */
+    private fun firstListRow(node: AccessibilityNodeInfo?, pkgs: List<String>): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isClickable && pkgOk(node, pkgs) && !(node.text?.toString().isNullOrBlank())) return node
+        for (i in 0 until node.childCount) { val r = firstListRow(node.getChild(i), pkgs); if (r != null) return r }
+        return null
+    }
+
     /**
-     * Launch VLC's search, type the query, and tap the first matching result. VLC's exact node layout is
-     * tuned LIVE (uiautomator dump); this best-effort flow logs each step so misses are diagnosable, and it
-     * fails gracefully (VLC just stays open on its search/results screen).
+     * Play an artist from VLC's SD-card music. Path on Les's phone (from his screenshots):
+     *   Browse tab → MAC SD Card → Music → <artist folder> → Play.
+     * The artist list is long + alphabetical, so we scroll until the folder shows, then play. Each step
+     * waits for its screen to render; every step is logged so a miss is diagnosable.
      */
+    private val VLC = listOf("org.videolan.vlc")
     fun playInVlc(query: String) {
         if (query.isBlank()) return
-        val pkgs = listOf("org.videolan.vlc")
         val h = android.os.Handler(android.os.Looper.getMainLooper())
+        Log.i(ListenerService.TAG, "VLC nav start for '$query'")
         h.postDelayed({
-            val s = tapByKeys(listOf("search"), pkgs)
-            Log.i(ListenerService.TAG, "VLC search tap=$s")
+            tapByKeys(listOf("browse"), VLC)
             h.postDelayed({
-                val typed = typeText(query)
-                Log.i(ListenerService.TAG, "VLC typed '$query' ok=$typed")
+                val sd = tapByKeys(listOf("mac sd card", "sd card"), VLC); Log.i(ListenerService.TAG, "VLC MAC SD Card=$sd")
                 h.postDelayed({
-                    val played = tapByKeys(listOf(query.lowercase()), pkgs)
-                    Log.i(ListenerService.TAG, "VLC result tap for '$query' ok=$played")
-                }, 1500)
-            }, 1000)
+                    val mu = tapByKeys(listOf("music"), VLC); Log.i(ListenerService.TAG, "VLC Music=$mu")
+                    h.postDelayed({ scrollToAndPlay(query.lowercase(), h, 0) }, 2200)
+                }, 1800)
+            }, 1800)
         }, 1600)
+    }
+
+    private fun scrollToAndPlay(artist: String, h: android.os.Handler, tries: Int) {
+        if (tapByKeys(listOf(artist), VLC)) {
+            Log.i(ListenerService.TAG, "VLC entered artist '$artist'")
+            h.postDelayed({
+                val played = tapByExactDesc(listOf("play", "play all"), VLC) || tapByKeys(listOf("play"), VLC) || tapFirstMedia()
+                Log.i(ListenerService.TAG, "VLC play=$played")
+            }, 1700)
+            return
+        }
+        if (tries >= 14) { Log.i(ListenerService.TAG, "VLC artist '$artist' not found after scrolling"); return }
+        scrollForward(VLC)
+        h.postDelayed({ scrollToAndPlay(artist, h, tries + 1) }, 650)
+    }
+
+    private fun tapFirstMedia(): Boolean {
+        for (root in collectRoots()) {
+            val row = firstListRow(root, VLC)
+            if (row != null && clickNodeOrAncestor(row)) { logClicked("firstMedia", row); return true }
+        }
+        return false
     }
 
     companion object {
