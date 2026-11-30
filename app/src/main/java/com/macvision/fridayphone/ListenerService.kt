@@ -281,7 +281,8 @@ class ListenerService : Service() {
                     override fun onCallStateChanged(state: Int) {
                         val wasRinging = ringing
                         ringing = (state == TelephonyManager.CALL_STATE_RINGING)
-                        if (ringing && !wasRinging) reclaimMicForRing()   // win the mic from Claude Code etc.
+                        if (ringing && !wasRinging) { reclaimMicForRing(); duckAudio() }   // win the mic + PAUSE music so you can talk to Friday
+                        else if (!ringing && wasRinging && !inCall) restoreAudio()         // ring ended with no call → resume music
                     }
                 }
                 telephonyCb = cb
@@ -292,7 +293,8 @@ class ListenerService : Service() {
                     override fun onCallStateChanged(state: Int, phoneNumber: String?) {
                         val wasRinging = ringing
                         ringing = (state == TelephonyManager.CALL_STATE_RINGING)
-                        if (ringing && !wasRinging) reclaimMicForRing()   // win the mic from Claude Code etc.
+                        if (ringing && !wasRinging) { reclaimMicForRing(); duckAudio() }   // win the mic + PAUSE music so you can talk to Friday
+                        else if (!ringing && wasRinging && !inCall) restoreAudio()         // ring ended with no call → resume music
                     }
                 }
                 phoneListener = l
@@ -381,6 +383,7 @@ class ListenerService : Service() {
             stopCapture()
             stopSR()
             CallController.resetSpeakerForNewCall()   // arm a fresh speaker sequence for the next call
+            restoreAudio()                            // call over → let the paused music resume
             if (running) startIdleListener()
             updateNotif("Say \"Friday answer the call\" to pick up on speaker.")
             Log.i(TAG, "Call ended -> idle listener (MIC)")
