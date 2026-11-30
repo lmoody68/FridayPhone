@@ -19,6 +19,8 @@
     <!-- Outbound calling by voice ("Friday call Chris"): dial + read the phonebook (on-device only). -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Resolve + launch any installed app by name ("Friday launch VLC"). Personal sideloaded app. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <application
         android:allowBackup="true"

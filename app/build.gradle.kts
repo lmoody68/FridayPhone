@@ -11,13 +11,17 @@ android {
         applicationId = "com.macvision.fridayphone"
         minSdk = 26
         targetSdk = 34
-        versionCode = 64
-        versionName = "0.25.2-alarm-voice-loudspeaker"
+        versionCode = 65
+        versionName = "0.26.0-assistant"
 
         // In-call "Friday, tell Claude …" relay. The KEY is injected from a GitHub Actions secret at
         // build time (repo is PUBLIC → never hard-code it); empty on a local build, which just 403s.
         buildConfigField("String", "RELAY_URL", "\"https://jarvis-sms.mac-vision.com/relay\"")
         buildConfigField("String", "RELAY_KEY", "\"${System.getenv("RELAY_KEY") ?: ""}\"")
+        // Hybrid STT: after the wake word, the command audio is POSTed here for Whisper-quality
+        // transcription (noise-robust); Vosk stays the offline fallback. Key injected like RELAY_KEY.
+        buildConfigField("String", "STT_URL", "\"https://friday-stt.mac-vision.com/stt\"")
+        buildConfigField("String", "STT_KEY", "\"${System.getenv("FRIDAY_STT_KEY") ?: ""}\"")
     }
 
     // Fixed signing key so every build has the SAME signature → updates install in place

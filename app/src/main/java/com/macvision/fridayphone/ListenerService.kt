@@ -501,6 +501,116 @@ class ListenerService : Service() {
         }.start()
     }
 
+    // ── GENERAL ASSISTANT: wake word + "play / launch / open / go to …" → Whisper → CommandRouter ──
+    private var lastGeneral = 0L
+
+    /**
+     * A general command was heard. Duck any music, snapshot the last few seconds of mic audio (which holds
+     * the command just spoken), send it to the Whisper server for an accurate transcription, then route it.
+     * Falls back to the on-device Vosk text when the server is unreachable (offline).
+     */
+    private fun handleGeneralCommand(voskText: String) {
+        duckAudio()
+        Voice.say("One moment, sir.")
+        val pcm = snapshotRing()
+        if (pcm.size < (SAMPLE_RATE.toInt() / 2)) { runCommand(voskText); return }
+        postToWhisper(pcm) { whisperText -> runCommand(whisperText ?: voskText) }
+    }
+
+    private fun runCommand(text: String) {
+        Log.i(TAG, "general command text -> \"$text\"")
+        val say = try { CommandRouter.handle(applicationContext, text) } catch (e: Exception) { Log.w(TAG, "router: ${e.message}"); null }
+        if (say != null) Voice.say(say)
+        else { Voice.say("I'm not sure how to do that yet, sir."); Log.i(TAG, "no route for: \"$text\"") }
+        callHandler.postDelayed({ restoreAudio() }, 1500)
+    }
+
+    // Rolling ~6s PCM ring buffer of the idle mic, so a one-shot "Friday play X" can be re-transcribed by Whisper.
+    private val ringLock = Any()
+    private val ring = ShortArray(SAMPLE_RATE.toInt() * 6)
+    private var ringPos = 0
+    private var ringFilled = false
+    private fun appendRing(buf: ShortArray, n: Int) {
+        synchronized(ringLock) {
+            var i = 0
+            while (i < n) { ring[ringPos] = buf[i]; ringPos++; if (ringPos >= ring.size) { ringPos = 0; ringFilled = true }; i++ }
+        }
+    }
+    private fun snapshotRing(): ShortArray = synchronized(ringLock) {
+        if (!ringFilled) ring.copyOfRange(0, ringPos)
+        else {
+            val out = ShortArray(ring.size)
+            System.arraycopy(ring, ringPos, out, 0, ring.size - ringPos)
+            System.arraycopy(ring, 0, out, ring.size - ringPos, ringPos)
+            out
+        }
+    }
+
+    /** POST raw WAV to the Whisper server (friday-stt). Cloudflare blocks the default UA → send a browser one. */
+    private fun postToWhisper(pcm: ShortArray, onText: (String?) -> Unit) {
+        Thread {
+            var result: String? = null
+            try {
+                val wav = pcmToWav(pcm, SAMPLE_RATE.toInt())
+                val key = BuildConfig.STT_KEY
+                val u = BuildConfig.STT_URL + if (key.isNotEmpty()) "?k=" + java.net.URLEncoder.encode(key, "UTF-8") else ""
+                val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = 15000; c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/octet-stream")
+                c.setRequestProperty("User-Agent", "Mozilla/5.0")
+                c.outputStream.use { it.write(wav) }
+                val code = c.responseCode
+                val body = if (code in 200..299) c.inputStream.bufferedReader().use { it.readText() } else ""
+                c.disconnect()
+                val t = if (body.isNotEmpty()) org.json.JSONObject(body).optString("text", "").trim() else ""
+                Log.i(TAG, "whisper HTTP $code text=\"$t\"")
+                if (t.isNotEmpty()) result = t
+            } catch (e: Exception) { Log.w(TAG, "whisper POST failed: ${e.message}") }
+            Handler(Looper.getMainLooper()).post { onText(result) }
+        }.start()
+    }
+
+    private fun pcmToWav(pcm: ShortArray, rate: Int): ByteArray {
+        val dataLen = pcm.size * 2
+        val out = java.io.ByteArrayOutputStream(44 + dataLen)
+        fun wInt(v: Int) { out.write(v and 0xff); out.write((v ushr 8) and 0xff); out.write((v ushr 16) and 0xff); out.write((v ushr 24) and 0xff) }
+        fun wShort(v: Int) { out.write(v and 0xff); out.write((v ushr 8) and 0xff) }
+        out.write("RIFF".toByteArray(Charsets.US_ASCII)); wInt(36 + dataLen); out.write("WAVE".toByteArray(Charsets.US_ASCII))
+        out.write("fmt ".toByteArray(Charsets.US_ASCII)); wInt(16); wShort(1); wShort(1); wInt(rate); wInt(rate * 2); wShort(2); wShort(16)
+        out.write("data".toByteArray(Charsets.US_ASCII)); wInt(dataLen)
+        val bb = java.nio.ByteBuffer.allocate(dataLen).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (s in pcm) bb.putShort(s)
+        out.write(bb.array())
+        return out.toByteArray()
+    }
+
+    // Duck/pause other audio (VLC, TikTok, music) while Friday takes a command, then release so it resumes.
+    private var audioFocusReq: android.media.AudioFocusRequest? = null
+    private fun duckAudio() {
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager) ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .build()
+                audioFocusReq = req; am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION") am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            }
+            Log.i(TAG, "audio ducked")
+        } catch (e: Exception) { Log.w(TAG, "duckAudio: ${e.message}") }
+    }
+    private fun restoreAudio() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) audioFocusReq?.let { am.abandonAudioFocusRequest(it) }
+            else { @Suppress("DEPRECATION") am.abandonAudioFocus(null) }
+        } catch (_: Exception) {}
+        audioFocusReq = null
+    }
+
     /** Idle wake-word listener (not in a connected call): MIC source + full grammar (incl. contacts). */
     private fun startIdleListener() {
         if (!running || inCall) return
@@ -628,6 +738,7 @@ class ListenerService : Service() {
                                     if (relayMode) { try { relayRec?.reset() } catch (_: Exception) {}; relayStartMs = System.currentTimeMillis() }
                                     mutedForSpeech = false
                                 }
+                                if (!inCall) appendRing(buf, n)   // keep the rolling window for general commands
                                 // Relay mode: feed open dictation, not the wake-word grammar.
                                 if (relayMode) { handleRelayAudio(buf, n); continue }
                                 if (rec.acceptWaveForm(buf, n)) {
@@ -852,6 +963,21 @@ class ListenerService : Service() {
             (text.contains("tell claude") || text.contains("message claude") || text.contains("tell cloud") ||
              text.contains("tell jarvis") || text.contains("message jarvis"))) {
             handleRelayCommand(if (text.contains("jarvis")) "jarvis" else "claude"); return
+        }
+        // ── GENERAL ASSISTANT COMMANDS (idle only): "Friday play / launch / open / go to / search …" ──
+        // Only Les reaches here (the voiceprint gate is above). Never during a call/ring or a pending dial —
+        // call control owns those states. The ARGUMENT (artist/app/url) is re-transcribed by Whisper.
+        if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday")) {
+            val gw = text.split(Regex("\\s+"))
+            val verbHit = gw.any { it in GENERAL_VERBS } ||
+                text.contains("go to") || text.contains("look up") || text.contains("navigate to")
+            if (verbHit) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastGeneral < COOLDOWN_MS) { Log.i(TAG, "general cmd cooldown: \"$text\""); return }
+                lastGeneral = now
+                Log.i(TAG, "general command trigger: \"$text\"")
+                handleGeneralCommand(text); return
+            }
         }
         // Awaiting confirmation of an outbound call → ONLY a clean, SHORT yes/no matters. A salad
         // (Friday's own prompt echoed, or ambient) must never confirm. Never auto-dial.
@@ -1120,6 +1246,8 @@ class ListenerService : Service() {
         const val SHAKE_COUNT = 3
         const val SHAKE_WINDOW_MS = 1200L
         const val RETRY_MS = 2500L
+        // General-assistant command verbs (idle only) — matched as whole words in scan().
+        val GENERAL_VERBS = setOf("play", "launch", "open", "start", "search", "google")
 
         // Only "friday <action>" phrases (+ [unk] to absorb everything else) so ambient audio doesn't map
         // onto a bare command. Matching ALSO requires "friday" + an action word (see scan()).
@@ -1147,6 +1275,12 @@ class ListenerService : Service() {
             // in-call relay to Claude / JARVIS
             "friday tell claude", "friday tell jarvis", "friday message claude", "friday message jarvis",
             "hey friday tell claude", "hey friday tell jarvis",
+            // GENERAL ASSISTANT triggers — the verb is recognized here; the argument (artist/app/url) lands
+            // in [unk] and is re-transcribed by Whisper from the rolling audio buffer.
+            "friday play", "hey friday play", "friday launch", "hey friday launch",
+            "friday open", "hey friday open", "friday start", "hey friday start",
+            "friday go to", "hey friday go to", "friday search", "hey friday search",
+            "friday google", "hey friday google", "friday look up", "hey friday look up",
             "[unk]"
         )
 

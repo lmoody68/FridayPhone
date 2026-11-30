@@ -253,6 +253,66 @@ class FridayA11yService : AccessibilityService() {
         return try { node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false } catch (_: Exception) { false }
     }
 
+    // ── GENERAL APP CONTROL (beyond call screens) — the foundation for voice-driving any app ──
+    /** Tap the first clickable node (optionally restricted to pkgs) whose id/desc/text contains any key. */
+    fun tapByKeys(keys: List<String>, pkgs: List<String> = emptyList()): Boolean {
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        try { rootInActiveWindow?.let { roots.add(it) } } catch (_: Exception) {}
+        try { windows?.forEach { w -> try { w.root?.let { roots.add(it) } } catch (_: Exception) {} } } catch (_: Exception) {}
+        val lower = keys.map { it.lowercase() }
+        for (root in roots) {
+            val n = findEndish(root, lower, pkgs)
+            if (n != null && clickNodeOrAncestor(n)) { logClicked("tapByKeys", n); return true }
+        }
+        return false
+    }
+
+    /** Type text into the first editable field found (e.g. VLC's search box). */
+    fun typeText(text: String): Boolean {
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        try { rootInActiveWindow?.let { roots.add(it) } } catch (_: Exception) {}
+        try { windows?.forEach { w -> try { w.root?.let { roots.add(it) } } catch (_: Exception) {} } } catch (_: Exception) {}
+        for (r in roots) {
+            val e = firstEditable(r) ?: continue
+            return try {
+                val args = android.os.Bundle()
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                e.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            } catch (_: Exception) { false }
+        }
+        return false
+    }
+
+    private fun firstEditable(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (n == null) return null
+        if (n.isEditable || (n.className?.toString()?.contains("EditText", true) == true)) return n
+        for (i in 0 until n.childCount) { val r = firstEditable(n.getChild(i)); if (r != null) return r }
+        return null
+    }
+
+    /**
+     * Launch VLC's search, type the query, and tap the first matching result. VLC's exact node layout is
+     * tuned LIVE (uiautomator dump); this best-effort flow logs each step so misses are diagnosable, and it
+     * fails gracefully (VLC just stays open on its search/results screen).
+     */
+    fun playInVlc(query: String) {
+        if (query.isBlank()) return
+        val pkgs = listOf("org.videolan.vlc")
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        h.postDelayed({
+            val s = tapByKeys(listOf("search"), pkgs)
+            Log.i(ListenerService.TAG, "VLC search tap=$s")
+            h.postDelayed({
+                val typed = typeText(query)
+                Log.i(ListenerService.TAG, "VLC typed '$query' ok=$typed")
+                h.postDelayed({
+                    val played = tapByKeys(listOf(query.lowercase()), pkgs)
+                    Log.i(ListenerService.TAG, "VLC result tap for '$query' ok=$played")
+                }, 1500)
+            }, 1000)
+        }, 1600)
+    }
+
     companion object {
         @Volatile
         var instance: FridayA11yService? = null
