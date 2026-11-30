@@ -36,7 +36,8 @@ object CommandRouter {
         "clock" to "com.sec.android.app.clockpackage",
         "photos" to "com.google.android.apps.photos", "gallery" to "com.sec.android.gallery3d",
         "play store" to "com.android.vending", "whatsapp" to "com.whatsapp",
-        "spotify" to "com.spotify.music", "netflix" to "com.netflix.mediaclient"
+        "spotify" to "com.spotify.music", "netflix" to "com.netflix.mediaclient",
+        "claude" to "com.anthropic.claude", "claude desktop" to "com.anthropic.claude"
     )
 
     private val SITE_ALIASES = mapOf(
@@ -109,16 +110,32 @@ object CommandRouter {
     }
 
     private fun resolveApp(ctx: Context, name: String): String? {
-        val n = name.trim()
+        // Drop generic descriptors people add ("the Claude desktop app" → "claude desktop").
+        var n = name.trim()
+        for (s in listOf(" application", " app", " the app")) n = n.removeSuffix(s)
+        n = n.removePrefix("the ").trim()
         if (n.isBlank()) return null
         APP_ALIASES[n]?.let { return it }
         return try {
             val pm = ctx.packageManager
-            val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val apps = pm.queryIntentActivities(main, 0)
-            // exact label first, then contains
-            apps.firstOrNull { it.loadLabel(pm).toString().equals(n, true) }?.activityInfo?.packageName
-                ?: apps.firstOrNull { it.loadLabel(pm).toString().lowercase().contains(n) }?.activityInfo?.packageName
+            val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            var bestPkg: String? = null; var bestScore = 0
+            for (a in apps) {
+                val label = a.loadLabel(pm).toString().lowercase().trim()
+                if (label.isBlank()) continue
+                val pkg = a.activityInfo?.packageName ?: continue
+                // Score every possible match. "query contains label" is what lets "claude desktop" find "claude".
+                val score = when {
+                    label == n -> 100
+                    n.contains(label) && label.length >= 3 -> 80
+                    label.contains(n) && n.length >= 3 -> 70
+                    n.split(" ").any { it.length >= 4 && label.contains(it) } -> 50
+                    else -> 0
+                }
+                if (score > bestScore) { bestScore = score; bestPkg = pkg }
+            }
+            Log.i(TAG, "resolveApp('$n') -> $bestPkg (score=$bestScore)")
+            bestPkg
         } catch (e: Exception) { Log.w(TAG, "resolveApp($n): ${e.message}"); null }
     }
 
