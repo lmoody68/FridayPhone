@@ -285,11 +285,32 @@ class FridayA11yService : AccessibilityService() {
     private fun findContaining(node: AccessibilityNodeInfo?, keysLower: List<String>, pkgs: List<String>): AccessibilityNodeInfo? {
         if (node == null) return null
         if (pkgOk(node, pkgs)) {
-            val hay = ((node.text ?: "").toString() + "|" + (node.contentDescription ?: "") + "|" + (node.viewIdResourceName ?: "")).lowercase()
+            // Match the human-readable TEXT / content-desc only — NOT resource-id (VLC's list container id
+            // is "browser_container", which wrongly matched "browse" and opened the first folder).
+            val hay = ((node.text ?: "").toString() + "|" + (node.contentDescription ?: "")).lowercase()
             if (keysLower.any { hay.contains(it) }) return node
         }
         for (i in 0 until node.childCount) { val r = findContaining(node.getChild(i), keysLower, pkgs); if (r != null) return r }
         return null
+    }
+
+    /** DEBUG: log every on-screen node so a navigation path can be wired (a11y sees what uiautomator can't). */
+    fun dumpTree() {
+        Log.i(ListenerService.TAG, "=== UI DUMP ===")
+        var n = 0
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || n > 170) return
+            val t = node.text?.toString() ?: ""
+            val cd = node.contentDescription?.toString() ?: ""
+            if (t.isNotBlank() || cd.isNotBlank() || node.isClickable || node.isScrollable) {
+                Log.i(ListenerService.TAG, "UI d=$depth clk=${node.isClickable} scr=${node.isScrollable} " +
+                    "id=${node.viewIdResourceName?.substringAfterLast('/')} t='${t.take(40)}' cd='${cd.take(44)}'")
+                n++
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
+        }
+        for (r in collectRoots()) walk(r, 0)
+        Log.i(ListenerService.TAG, "=== UI DUMP END ($n) ===")
     }
 
     private fun findExactDesc(node: AccessibilityNodeInfo?, keysLower: List<String>, pkgs: List<String>): AccessibilityNodeInfo? {
@@ -355,16 +376,14 @@ class FridayA11yService : AccessibilityService() {
         if (query.isBlank()) return
         val h = android.os.Handler(android.os.Looper.getMainLooper())
         Log.i(ListenerService.TAG, "VLC nav start for '$query'")
+        // VLC opens to the Browse root (Favorites + Storages). Go straight into the SD card → Music → artist.
         h.postDelayed({
-            tapByKeys(listOf("browse"), VLC)
+            val sd = tapByKeys(listOf("mac sd card", "sd card"), VLC); Log.i(ListenerService.TAG, "VLC MAC SD Card=$sd")
             h.postDelayed({
-                val sd = tapByKeys(listOf("mac sd card", "sd card"), VLC); Log.i(ListenerService.TAG, "VLC MAC SD Card=$sd")
-                h.postDelayed({
-                    val mu = tapByKeys(listOf("music"), VLC); Log.i(ListenerService.TAG, "VLC Music=$mu")
-                    h.postDelayed({ scrollToAndPlay(query.lowercase(), h, 0) }, 2200)
-                }, 1800)
-            }, 1800)
-        }, 1600)
+                val mu = tapByKeys(listOf("music"), VLC); Log.i(ListenerService.TAG, "VLC Music=$mu")
+                h.postDelayed({ scrollToAndPlay(query.lowercase(), h, 0) }, 2600)
+            }, 2800)   // the SD card "Discovering…" scan can be slow to render the folder list
+        }, 2200)
     }
 
     private fun scrollToAndPlay(artist: String, h: android.os.Handler, tries: Int) {

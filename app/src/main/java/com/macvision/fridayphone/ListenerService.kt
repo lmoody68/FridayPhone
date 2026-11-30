@@ -147,6 +147,7 @@ class ListenerService : Service() {
                     if (text.isEmpty()) return
                     Log.i(TAG, "DEBUG TESTCMD: \"$text\"")
                     Handler(Looper.getMainLooper()).post {
+                        if (text == "dumpui") { FridayA11yService.instance?.dumpTree(); return@post }
                         val low = text.lowercase()
                         val isQuery = low.contains("weather") || low.contains("temperature") ||
                             low.contains(" time") || low.contains("the time") || low.contains(" date") || low.contains("what day")
