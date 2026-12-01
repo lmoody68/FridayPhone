@@ -44,11 +44,15 @@ class MirrorActivity : AppCompatActivity() {
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+            // The page is served from an https origin but the Tailscale fallback is plain http (our own
+            // private IP, allowed by the scoped network-security-config). Permit that mixed content.
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         }
         val key = BuildConfig.MIRROR_KEY
-        val url = BuildConfig.MIRROR_URL +
-            if (key.isNotEmpty()) "?k=" + java.net.URLEncoder.encode(key, "UTF-8") else ""
-        w.loadDataWithBaseURL("http://100.84.145.57:8099/", pageHtml(url), "text/html", "utf-8", null)
+        val suffix = if (key.isNotEmpty()) "?k=" + java.net.URLEncoder.encode(key, "UTF-8") else ""
+        val primary = BuildConfig.MIRROR_URL + suffix          // Cloudflare — any network, no VPN
+        val fallback = BuildConfig.MIRROR_URL_ALT + suffix     // Tailscale direct — when the VPN's on
+        w.loadDataWithBaseURL(null, pageHtml(primary, fallback), "text/html", "utf-8", null)
         web = w
         root.addView(w, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -68,9 +72,12 @@ class MirrorActivity : AppCompatActivity() {
         setContentView(root)
     }
 
-    /** The viewer page: black background, image fit-to-screen, auto-reconnect, a "connecting" notice. */
-    private fun pageHtml(stream: String): String {
-        val sep = if (stream.contains("?")) "&" else "?"
+    /**
+     * The viewer page: black background, image fit-to-screen, a "connecting" notice, and auto-reconnect
+     * that ALTERNATES between the two stream URLs (Cloudflare primary, Tailscale fallback) on each error,
+     * so whichever path is reachable wins without the user choosing.
+     */
+    private fun pageHtml(primary: String, fallback: String): String {
         return """
             <!doctype html><html><head><meta name="viewport"
               content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
@@ -81,15 +88,22 @@ class MirrorActivity : AppCompatActivity() {
                    color:#9ad;font:600 5vw system-ui,sans-serif;text-align:center;padding:6vw}
             </style></head><body>
               <div id="msg">Connecting to your laptop&hellip;</div>
-              <img id="v" src="$stream">
+              <img id="v">
               <script>
                 var v=document.getElementById('v'), msg=document.getElementById('msg');
-                v.onload=function(){ msg.style.display='none'; };
+                var urls=['$primary','$fallback'], idx=0, tries=0;
+                function connect(){
+                  var u=urls[idx]; u += (u.indexOf('?')<0?'?':'&') + 't=' + Date.now();
+                  v.src=u;
+                }
+                v.onload=function(){ msg.style.display='none'; tries=0; };
                 v.onerror=function(){
-                  msg.textContent='Laptop not reachable. Is it on and connected to Tailscale? Retrying…';
-                  msg.style.display='flex';
-                  setTimeout(function(){ v.src='$stream${sep}t='+Date.now(); }, 2000);
+                  tries++; idx=(idx+1)%urls.length;
+                  if(tries>=2){ msg.textContent='Laptop not reachable. Is it on and online? Retrying…';
+                               msg.style.display='flex'; }
+                  setTimeout(connect, 1800);
                 };
+                connect();
               </script>
             </body></html>
         """.trimIndent()

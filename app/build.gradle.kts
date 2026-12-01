@@ -22,10 +22,12 @@ android {
         // transcription (noise-robust); Vosk stays the offline fallback. Key injected like RELAY_KEY.
         buildConfigField("String", "STT_URL", "\"https://friday-stt.mac-vision.com/stt\"")
         buildConfigField("String", "STT_KEY", "\"${System.getenv("FRIDAY_STT_KEY") ?: ""}\"")
-        // "Hey Friday, mirror my laptop" → full-screen MJPEG of the laptop desktop. Reached DIRECTLY over
-        // Tailscale (not the Cloudflare tunnel, which would cut the long-lived stream); the phone already
-        // has Tailscale. Key injected from the FRIDAY_MIRROR_KEY GitHub Actions secret like STT_KEY.
-        buildConfigField("String", "MIRROR_URL", "\"http://100.84.145.57:8099/stream\"")
+        // "Hey Friday, mirror my laptop" → full-screen MJPEG of the laptop desktop. PRIMARY path is the
+        // Cloudflare tunnel (works on ANY network, no VPN — like STT/relay; verified it streams MJPEG
+        // without the TTFB cut). FALLBACK is the direct Tailscale IP (best quality when the VPN's on).
+        // The viewer alternates between them on connection error. Key from FRIDAY_MIRROR_KEY secret.
+        buildConfigField("String", "MIRROR_URL", "\"https://mirror.mac-vision.com/stream\"")
+        buildConfigField("String", "MIRROR_URL_ALT", "\"http://100.84.145.57:8099/stream\"")
         buildConfigField("String", "MIRROR_KEY", "\"${System.getenv("FRIDAY_MIRROR_KEY") ?: ""}\"")
     }
 
