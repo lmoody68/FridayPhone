@@ -68,6 +68,9 @@ object CommandRouter {
     fun handle(ctx: Context, raw: String): String? {
         val t = normalize(raw)
         if (t.isBlank()) return null
+        // SCOPE camera voice control ("use scope", "zoom in/out", "capture", "stop scope") — checked
+        // first so it owns "scope"/"zoom" before the app launcher sees them.
+        ScopeControl.handle(ctx, t)?.let { return it }
         val words = t.split(" ").filter { it.isNotBlank() }
         // Find the FIRST real command verb anywhere (skips a misheard wake word like "freddy").
         var vi = -1; var verb = ""
