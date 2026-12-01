@@ -126,48 +126,12 @@ class ListenerService : Service() {
     @Volatile private var pendingCallName: String? = null
     private var pendingDialRunnable: Runnable? = null
 
-    // DEBUG: lets me trigger a command over ADB (no voice needed) to tune navigation —
-    //   adb shell am broadcast -a com.macvision.fridayphone.TESTCMD --es text "play olivia dean"
-    private var debugReceiver: android.content.BroadcastReceiver? = null
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         Voice.init(this)
         startAsForeground()
-        registerDebugReceiver()
-    }
-
-    private fun registerDebugReceiver() {
-        try {
-            val r = object : android.content.BroadcastReceiver() {
-                override fun onReceive(c: Context?, i: Intent?) {
-                    val text = i?.getStringExtra("text")?.trim().orEmpty()
-                    if (text.isEmpty()) return
-                    Log.i(TAG, "DEBUG TESTCMD: \"$text\"")
-                    Handler(Looper.getMainLooper()).post {
-                        if (text == "dumpui") { FridayA11yService.instance?.dumpTree(); return@post }
-                        val low = text.lowercase()
-                        val mir = ScreenMirror.handle(applicationContext, text)
-                        if (mir != null) { Voice.say(mir); return@post }
-                        val med = MediaControl.handle(applicationContext, text)
-                        if (med != null) { if (med.isNotEmpty()) Voice.say(med); return@post }
-                        val isQuery = low.contains("weather") || low.contains("temperature") ||
-                            low.contains(" time") || low.contains("the time") || low.contains(" date") || low.contains("what day")
-                        if (isQuery) {
-                            duckAudio(); QueryHandler.handle(applicationContext, text) { s -> Voice.say(s) }
-                            callHandler.postDelayed({ restoreAudio() }, 5000)
-                        } else { duckAudio(); runCommand(text) }
-                    }
-                }
-            }
-            debugReceiver = r
-            val filter = android.content.IntentFilter("com.macvision.fridayphone.TESTCMD")
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, filter, Context.RECEIVER_EXPORTED)
-            else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(r, filter)
-            Log.i(TAG, "debug TESTCMD receiver registered")
-        } catch (e: Exception) { Log.w(TAG, "debug receiver: ${e.message}") }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -181,7 +145,6 @@ class ListenerService : Service() {
         unregisterCallDetector()
         unregisterRingDetector()
         stopAll()
-        debugReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         super.onDestroy()
     }
 
