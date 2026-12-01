@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Friday reaches the laptop screen-mirror stream over Tailscale by its private IP, which is plain HTTP
+  (Tailscale itself is encrypted WireGuard). Android blocks cleartext by default, so allow it ONLY for the
+  laptop's Tailscale IP — everything else (Whisper STT, the relay) stays HTTPS-only.
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">100.84.145.57</domain>
+    </domain-config>
+</network-security-config>

@@ -149,6 +149,10 @@ class ListenerService : Service() {
                     Handler(Looper.getMainLooper()).post {
                         if (text == "dumpui") { FridayA11yService.instance?.dumpTree(); return@post }
                         val low = text.lowercase()
+                        val mir = ScreenMirror.handle(applicationContext, text)
+                        if (mir != null) { Voice.say(mir); return@post }
+                        val med = MediaControl.handle(applicationContext, text)
+                        if (med != null) { if (med.isNotEmpty()) Voice.say(med); return@post }
                         val isQuery = low.contains("weather") || low.contains("temperature") ||
                             low.contains(" time") || low.contains("the time") || low.contains(" date") || low.contains("what day")
                         if (isQuery) {
@@ -1008,6 +1012,16 @@ class ListenerService : Service() {
             if (m != null) {
                 Log.i(TAG, "media control: \"$text\"")
                 if (m.isNotEmpty()) { Voice.forceSpeaker(); Voice.say(m) }
+                return
+            }
+        }
+        // ── SCREEN MIRROR: "Friday, mirror my laptop" / "show me my laptop" / "stop mirroring" ──
+        //    Fixed phrases → answered from on-device recognition (no argument to re-transcribe).
+        if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday")) {
+            val mir = ScreenMirror.handle(applicationContext, text)
+            if (mir != null) {
+                Log.i(TAG, "screen mirror: \"$text\"")
+                Voice.forceSpeaker(); Voice.say(mir)
                 return
             }
         }

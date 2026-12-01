@@ -58,6 +58,7 @@ jobs:
         env:
           RELAY_KEY: ${{ secrets.RELAY_KEY }}
           FRIDAY_STT_KEY: ${{ secrets.FRIDAY_STT_KEY }}
+          FRIDAY_MIRROR_KEY: ${{ secrets.FRIDAY_MIRROR_KEY }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

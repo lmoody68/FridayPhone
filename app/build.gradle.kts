@@ -22,6 +22,11 @@ android {
         // transcription (noise-robust); Vosk stays the offline fallback. Key injected like RELAY_KEY.
         buildConfigField("String", "STT_URL", "\"https://friday-stt.mac-vision.com/stt\"")
         buildConfigField("String", "STT_KEY", "\"${System.getenv("FRIDAY_STT_KEY") ?: ""}\"")
+        // "Hey Friday, mirror my laptop" → full-screen MJPEG of the laptop desktop. Reached DIRECTLY over
+        // Tailscale (not the Cloudflare tunnel, which would cut the long-lived stream); the phone already
+        // has Tailscale. Key injected from the FRIDAY_MIRROR_KEY GitHub Actions secret like STT_KEY.
+        buildConfigField("String", "MIRROR_URL", "\"http://100.84.145.57:8099/stream\"")
+        buildConfigField("String", "MIRROR_KEY", "\"${System.getenv("FRIDAY_MIRROR_KEY") ?: ""}\"")
     }
 
     // Fixed signing key so every build has the SAME signature → updates install in place
