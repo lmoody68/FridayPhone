@@ -16,6 +16,9 @@ object ScopeControl {
     private const val CLS = "com.macvision.scope.MainActivity"
     const val OPEN = "com.macvision.scope.OPEN"
     const val ZOOM = "com.macvision.scope.ZOOM"
+    const val PAN = "com.macvision.scope.PAN"
+    const val SWEEP = "com.macvision.scope.SWEEP"
+    const val CENTER = "com.macvision.scope.CENTER"
     const val CAPTURE = "com.macvision.scope.CAPTURE"
     const val STOP = "com.macvision.scope.STOP"
 
@@ -23,16 +26,28 @@ object ScopeControl {
      *  confirmation if this was a SCOPE command, else null so other routing can try. */
     fun handle(ctx: Context, t: String): String? {
         val hasScope = t.contains("scope") || t.contains("telescope")
+        val sweepWord = t.contains("sweep") || t.contains("oscillat") || t.contains("scan") || t.contains("back and forth")
+        val stopWord = t.contains("stop") || t.contains("end ") || t.contains("halt") ||
+                       t.contains(" off") || t.contains("cancel") || t.contains("close") || t.contains("exit")
         return when {
-            hasScope && (t.contains("stop") || t.contains("close") || t.contains("exit") ||
-                         t.contains("quit") || t.contains(" off")) -> {
-                fire(ctx, STOP); "Closing scope, sir."
+            // auto-sweep (oscillation) off / on
+            sweepWord && stopWord -> { fire(ctx, SWEEP) { it.putExtra("on", false) }; "Stopping the sweep, sir." }
+            sweepWord -> { fire(ctx, SWEEP) { it.putExtra("on", true) }; "Sweeping, sir." }
+            // recenter
+            t.contains("center") || t.contains("middle") || t.contains("reset view") -> { fire(ctx, CENTER); "Centering, sir." }
+            // pan / move the view
+            (t.contains("pan") || t.contains("move") || t.contains("look") || t.contains("shift")) && dir(t) != null -> {
+                val d = dir(t)!!; fire(ctx, PAN) { it.putExtra("dir", d) }; "Panning $d, sir."
             }
+            // close the scope
+            hasScope && stopWord -> { fire(ctx, STOP); "Closing scope, sir." }
+            // capture + enhance
             t.contains("capture") || t.contains("snapshot") || t.contains("enhance") ||
                 t.endsWith("snap") || t.contains("snap ") ||
                 (hasScope && (t.contains("photo") || t.contains("picture") || t.contains("shoot"))) -> {
                 fire(ctx, CAPTURE) { it.putExtra("enhance", true) }; "Capturing and enhancing, sir."
             }
+            // zoom
             t.contains("zoom") -> {
                 val out = t.contains("out") || t.contains("back") || t.contains("wider")
                 val num = Regex("(\\d{1,2})").find(t.substringAfter("zoom"))?.groupValues?.get(1)?.toIntOrNull()
@@ -47,6 +62,14 @@ object ScopeControl {
             hasScope -> { fire(ctx, OPEN); "Scope online, sir." }
             else -> null
         }
+    }
+
+    private fun dir(t: String): String? = when {
+        t.contains("left") -> "left"
+        t.contains("right") -> "right"
+        t.endsWith("down") || t.contains("down ") -> "down"
+        t.contains("up") -> "up"
+        else -> null
     }
 
     private fun fire(ctx: Context, action: String, extras: ((Intent) -> Unit)? = null) {
