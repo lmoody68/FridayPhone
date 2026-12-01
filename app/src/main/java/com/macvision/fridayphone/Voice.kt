@@ -2,6 +2,9 @@ package com.macvision.fridayphone
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -116,9 +119,34 @@ object Voice {
     private fun utter(text: String) {
         speakingNow = true   // close the gap before onStart fires so scan() ignores the very first word
         quietUntil = SystemClock.elapsedRealtime() + 2500L
-        forceSpeaker()       // Les: Friday's voice must be on the loudspeaker whenever she speaks
+        // CAR MODE (Les, 2026-12-01): when the phone is on Bluetooth audio (the car), Friday speaks THROUGH
+        // the car over A2DP media instead of the phone's loudspeaker — otherwise USAGE_ALARM + speakerphone
+        // override Bluetooth and she only comes out the phone. No SCO is used, so there's no ~13-26s drop.
+        val onBt = btAudioConnected()
+        try { tts?.setAudioAttributes(if (onBt) ASSISTANT_ATTRS else ALARM_ATTRS) } catch (_: Exception) {}
+        if (!onBt) forceSpeaker()   // only force the phone loudspeaker when NOT on car Bluetooth
         try { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "friday") } catch (_: Exception) { speakingNow = false }
     }
+
+    // Is a Bluetooth audio OUTPUT (car head-unit / BT speaker / earbuds) currently connected? Uses the
+    // audio-device list, so it needs no BLUETOOTH_CONNECT permission.
+    private fun btAudioConnected(): Boolean {
+        val am = appCtx?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return try {
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+            }
+        } catch (_: Exception) { false }
+    }
+
+    // USAGE_ALARM = always the phone loudspeaker, never the earpiece (Les's rule for non-car use).
+    private val ALARM_ATTRS = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+    // USAGE_ASSISTANT = routes to Bluetooth media (the car) and ducks the music while Friday talks.
+    private val ASSISTANT_ATTRS = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
     fun shutdown() {
         try { tts?.stop() } catch (_: Exception) {}
