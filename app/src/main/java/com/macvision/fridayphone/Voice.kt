@@ -129,8 +129,9 @@ object Voice {
     }
 
     // Is a Bluetooth audio OUTPUT (car head-unit / BT speaker / earbuds) currently connected? Uses the
-    // audio-device list, so it needs no BLUETOOTH_CONNECT permission.
-    private fun btAudioConnected(): Boolean {
+    // audio-device list, so it needs no BLUETOOTH_CONNECT permission. Public so CallController can ask the
+    // same question (in the car, a CALL must stay on the car's hands-free — don't grab the phone speaker).
+    fun btAudioConnected(): Boolean {
         val am = appCtx?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
         return try {
             am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {

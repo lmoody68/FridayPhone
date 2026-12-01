@@ -159,6 +159,15 @@ object CallController {
     )
 
     fun speakerOn(ctx: Context) {
+        // CAR MODE (Les, 2026-12-01): when the phone is on Bluetooth audio (the car is paired), a cellular
+        // call routes to the car's hands-free by itself. Forcing the phone loudspeaker here YANKS the call
+        // off the car and onto the phone's speaker — exactly the "call Kenny came out the phone, not the
+        // car" bug Les hit. So on Bluetooth we do nothing and let the car keep the call. (No latch set, so
+        // if he leaves the car / BT drops, a later call still grabs the phone speaker as before.)
+        if (Voice.btAudioConnected()) {
+            Log.i(ListenerService.TAG, "speaker: BT audio present → leaving call on the car hands-free")
+            return
+        }
         if (speakerConfirmed || speakerSeqRunning) return   // one success per call; never stack sequences
         speakerSeqRunning = true
         val h = Handler(Looper.getMainLooper())
