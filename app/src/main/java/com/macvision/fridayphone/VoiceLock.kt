@@ -14,22 +14,34 @@ import kotlin.math.sqrt
 object VoiceLock {
     private const val PREFS = "friday_voicelock"
     private const val KEY = "les_voiceprint"
+    private const val KEY_OFF = "lock_off"        // user turned the voiceprint lock OFF (anyone can command)
     const val ENROLL_SAMPLES = 3                  // utterances to average into a stable print
     // Tuned from live data 2026-11-25: Les's "friday …" utterances scored 0.37–0.45, the
     // TV/far-end/background topped out at ~0.27. 0.32 sits in that gap → accepts Les, rejects noise.
     @Volatile var threshold = 0.32f               // cosine-sim floor for "this is Les" (Vosk x-vectors)
 
     @Volatile private var enrolled: FloatArray? = null
+    @Volatile private var off = false             // lock disabled → fall fully open (the no-lockout escape)
     @Volatile private var loaded = false
 
     fun load(ctx: Context) {
         if (loaded) return
         loaded = true
-        val s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        off = sp.getBoolean(KEY_OFF, false)
+        val s = sp.getString(KEY, null) ?: return
         enrolled = s.split(",").mapNotNull { it.toFloatOrNull() }.toFloatArray().takeIf { it.isNotEmpty() }
     }
 
     fun isEnrolled(): Boolean = enrolled != null
+
+    /** When the lock is OFF, the gates fall fully open — this is the tap escape from a voiceprint lockout. */
+    fun isLockEnabled(): Boolean = !off
+
+    fun setLockEnabled(ctx: Context, enabled: Boolean) {
+        off = !enabled
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_OFF, off).apply()
+    }
 
     fun save(ctx: Context, v: FloatArray) {
         if (v.isEmpty()) return
@@ -43,8 +55,9 @@ object VoiceLock {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
     }
 
-    /** true = allowed to act. Not enrolled → always true. Enrolled → only if the voiceprint matches Les. */
+    /** true = allowed to act. Lock off → always true. Not enrolled → always true. Enrolled → only on a match. */
     fun isLes(spk: FloatArray?): Boolean {
+        if (off) return true                                // lock disabled → everyone passes
         val e = enrolled ?: return true                     // not enrolled → fall open
         if (spk == null || spk.isEmpty()) return false      // enrolled but utterance carried no voiceprint → reject
         return cosine(e, spk) >= threshold

@@ -78,6 +78,25 @@ class MainActivity : AppCompatActivity() {
                 "Pick \"Digital assistant app\" → Friday Phone.", Toast.LENGTH_LONG).show()
         }
 
+        // Voiceprint lock controls — the tap escape from a voiceprint lockout (no voice needed).
+        VoiceLock.load(this)
+        b.btnVoiceLock.setOnClickListener {
+            val enable = !VoiceLock.isLockEnabled()
+            VoiceLock.setLockEnabled(this, enable)
+            Toast.makeText(this,
+                if (enable) "Voiceprint lock ON — only your enrolled voice can command Friday."
+                else "Voiceprint lock OFF — anyone can command Friday (use this if you're locked out).",
+                Toast.LENGTH_LONG).show()
+            refresh()
+        }
+        b.btnResetVoice.setOnClickListener {
+            VoiceLock.clear(this)
+            Toast.makeText(this,
+                "Voiceprint reset. Say \"Hey Friday, enroll my voice\" to set it up again, speaking the way you normally do.",
+                Toast.LENGTH_LONG).show()
+            refresh()
+        }
+
         // Diagnostics: run each action directly, bypassing the recognizer, to prove the wiring.
         b.btnTestAnswer.setOnClickListener {
             ListenerService.sendCommand(this, ListenerService.ACTION_ANSWER)
@@ -266,5 +285,9 @@ class MainActivity : AppCompatActivity() {
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         b.btnBattery.text = if (pm.isIgnoringBatteryOptimizations(packageName))
             "Battery: unrestricted ✓" else "Keep Friday alive (battery)"
+        b.btnVoiceLock.text = if (!VoiceLock.isLockEnabled())
+            "Voiceprint lock: OFF (anyone can command)"
+        else if (VoiceLock.isEnrolled()) "Voiceprint lock: ON ✓"
+        else "Voiceprint lock: ON (not enrolled yet)"
     }
 }

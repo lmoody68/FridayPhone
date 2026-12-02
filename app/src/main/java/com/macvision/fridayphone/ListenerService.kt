@@ -998,7 +998,7 @@ class ListenerService : Service() {
         // so ambient speech Vosk snaps to a command would FIRE — phantom calls, endless enroll nags.
         // Refuse to ACT until Les enrolls: only "Friday enroll my voice" (handled above) works unenrolled.
         // Exception: a genuinely RINGING call — answering is safe/recoverable and must work pre-enrollment.
-        if (!VoiceLock.isEnrolled() && !ringing) {
+        if (VoiceLock.isLockEnabled() && !VoiceLock.isEnrolled() && !ringing) {
             Log.i(TAG, "ignored (not enrolled — lock open, refusing to act): \"$text\""); return
         }
         // Once enrolled, ONLY Les's voice acts — the TV, a bystander, or JARVIS on speaker are rejected.
