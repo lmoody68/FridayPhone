@@ -40,6 +40,9 @@ class MainActivity : AppCompatActivity() {
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
 
+        // Show the installed version right on the main screen (so it's visible at a glance, no Settings dig).
+        b.txtVersion.text = "v${BuildConfig.VERSION_NAME}  (build ${BuildConfig.VERSION_CODE})"
+
         b.btnToggle.setOnClickListener {
             if (Prefs(this).listening) {
                 ListenerService.stop(this)
