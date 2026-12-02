@@ -589,8 +589,7 @@ class ListenerService : Service() {
         if (t.contains("[unk]")) return null                 // require a clean phrase
         if (t.split(Regex("\\s+")).size > 6) return null      // courtesies are short
         return when {
-            t.contains("thank") -> listOf("You're welcome, sir.", "Anytime, sir.",
-                "My pleasure, sir.", "Of course, sir.", "Happy to help, sir.").random()
+            t.contains("thank") -> "You're welcome, sir."
             t.contains("good morning") -> "Good morning, sir."
             t.contains("good night") || t.contains("goodnight") -> "Good night, sir. Rest well."
             t.contains("good evening") -> "Good evening, sir."
