@@ -246,6 +246,10 @@ class MainActivity : AppCompatActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS)
             != PackageManager.PERMISSION_GRANTED
         ) needed += Manifest.permission.READ_CONTACTS
+        // "Friday, text Chris" — send SMS by voice.
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS)
+            != PackageManager.PERMISSION_GRANTED
+        ) needed += Manifest.permission.SEND_SMS
         // Location for weather + "near me" places (agentic). Fine gives accurate distances.
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED

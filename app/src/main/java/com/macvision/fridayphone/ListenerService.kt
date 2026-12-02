@@ -15,6 +15,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.telephony.PhoneStateListener
+import android.telephony.SmsManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.media.AudioDeviceInfo
@@ -125,6 +126,13 @@ class ListenerService : Service() {
     @Volatile private var pendingCallNumber: String? = null
     @Volatile private var pendingCallName: String? = null
     private var pendingDialRunnable: Runnable? = null
+
+    // ── SMS by voice: "Friday text Chris" → ask for the message → confirm → send. ──
+    // smsState: 0 none · 1 awaiting the message · 2 awaiting "Friday yes" to send.
+    @Volatile private var smsState = 0
+    private var smsName = ""; private var smsNumber = ""; private var smsBody = ""
+    private var smsStartMs = 0L
+    private val SMS_WINDOW_MS = 30000L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -733,7 +741,11 @@ class ListenerService : Service() {
         for (name in Contacts.callable.filter { !it.contains(" ") && it != "friday" && it != "hey" }) {
             phrases.add("friday call $name")
             phrases.add("hey friday call $name")
+            phrases.add("friday text $name")
+            phrases.add("hey friday text $name")
+            phrases.add("friday message $name")
         }
+        phrases.add("friday text"); phrases.add("friday message"); phrases.add("send a text")
         phrases.add("friday stop"); phrases.add("friday cancel")
         phrases.add("stop"); phrases.add("cancel"); phrases.add("never mind")
         // confirmation words for the "Call X? say Friday yes" gate
@@ -1063,6 +1075,25 @@ class ListenerService : Service() {
             Log.i(TAG, "voiceprint-bypass (${if (ringCallControl) "ring" else "in-call hangup"}): acting despite score=${VoiceLock.score(lastSpk)} (call-audio garble): \"$text\"")
         if (VoiceLock.isEnrolled()) Log.i(TAG, "accepted (voiceprint: Les, score=${VoiceLock.score(lastSpk)}): \"$text\"")
         Voice.forceSpeaker()   // Les (2026-11-29): the instant you activate Friday, the speaker comes on so EVERY reply is loud & clear
+        // ── SMS compose state machine (after "Friday text <name>") ──
+        if (smsState != 0) {
+            if (System.currentTimeMillis() - smsStartMs > SMS_WINDOW_MS) {
+                smsState = 0; Log.i(TAG, "sms compose timed out")
+            } else if (smsState == 1) {                 // this utterance IS the message to send
+                val clean = !text.contains("[unk]") && text.trim().split(Regex("\\s+")).size <= 3
+                if (clean && (text.contains("cancel") || text.contains("never mind") ||
+                        text.contains("nevermind") || text.contains("forget it"))) {
+                    smsState = 0; Voice.say("Okay, cancelled, sir."); return
+                }
+                captureSmsMessage(); return
+            } else if (smsState == 2) {                 // awaiting confirm to send
+                if (Regex("\\b(yes|yeah|yep|yup|confirm|send it|send)\\b").containsMatchIn(text)) { sendSms(); return }
+                if (Regex("\\b(no|cancel|never ?mind|stop|don't)\\b").containsMatchIn(text)) {
+                    smsState = 0; Voice.say("Okay, I won't send it, sir."); return
+                }
+                return
+            }
+        }
         // ── COURTESY: "thank you" / greetings → a warm, instant spoken reply (no network, no "one moment"). ──
         if (!inCall && !ringing && pendingCallNumber == null) {
             val courtesy = courtesyReply(text)
@@ -1073,6 +1104,18 @@ class ListenerService : Service() {
             (text.contains("tell claude") || text.contains("message claude") || text.contains("tell cloud") ||
              text.contains("tell jarvis") || text.contains("message jarvis"))) {
             handleRelayCommand(if (text.contains("jarvis")) "jarvis" else "claude"); return
+        }
+        // ── TEXT someone: "Friday text Chris" / "message Chris" / "send a text to Chris" → ask the message. ──
+        if (!inCall && !ringing && pendingCallNumber == null && smsState == 0 && text.contains("friday") &&
+            (text.contains("text") || text.contains("message") || text.contains("send a text"))) {
+            val target = matchTextTarget(text)
+            if (target != null) {
+                smsName = target.first.replaceFirstChar { it.uppercase() }; smsNumber = target.second
+                smsState = 1; smsStartMs = System.currentTimeMillis()
+                Log.i(TAG, "sms compose -> $smsName")
+                Voice.say("What would you like to say to $smsName, sir?")
+                return
+            }
         }
         // ── MEDIA CONTROLS (idle): pause / resume / next / previous / volume / stop — fixed phrases,
         //    answered straight from on-device recognition. Drives whatever's playing (VLC, etc.).
@@ -1259,6 +1302,69 @@ class ListenerService : Service() {
             if (contactMap.containsKey(w)) return w
         }
         return null
+    }
+
+    // ── SMS by voice ──────────────────────────────────────────────────────────
+    private val textSkip = setOf("friday", "hey", "text", "message", "send", "a", "to", "the", "my",
+        "son", "daughter", "wife", "husband", "mom", "dad", "brother", "sister", "friend")
+
+    /** "Friday text <name>" → (contactKey, number), or null. Reuses the phone's own contacts. */
+    private fun matchTextTarget(text: String): Pair<String, String>? {
+        if (contactMap.isEmpty() || text.contains("[unk]")) return null
+        val words = text.split(Regex("\\s+"))
+        val idx = words.indexOfFirst { it == "text" || it == "message" }
+        if (idx < 0 || words.size > 7) return null
+        for (i in idx + 1 until words.size) {
+            val w = words[i]
+            if (w in textSkip) continue
+            contactMap[w]?.let { return Pair(w, it) }
+        }
+        return null
+    }
+
+    /** The user just spoke the message body → re-transcribe it accurately with Whisper, then confirm. */
+    private fun captureSmsMessage() {
+        duckAudio()
+        val pcm = snapshotRing()
+        if (pcm.size < (SAMPLE_RATE.toInt() / 2)) {
+            Voice.say("I didn't catch the message, sir — say it again."); return      // stay in state 1
+        }
+        postToWhisper(pcm) { wt ->
+            val msg = (wt ?: "").trim().trimStart(',', ' ').trim()
+            if (msg.isEmpty()) {
+                Voice.say("I didn't catch that, sir — say the message again.")
+                callHandler.postDelayed({ restoreAudio() }, 1200); return@postToWhisper
+            }
+            smsBody = msg
+            smsState = 2; smsStartMs = System.currentTimeMillis()
+            Voice.say("Text $smsName: $smsBody. Say Friday yes to send, or Friday no to cancel.")
+            callHandler.postDelayed({ restoreAudio() }, 1200)
+        }
+    }
+
+    private fun sendSms() {
+        val num = smsNumber; val name = smsName; val body = smsBody
+        smsState = 0
+        if (num.isBlank() || body.isBlank()) { Voice.say("Something's missing, sir — let's try that again."); return }
+        if (checkSelfPermission(android.Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            Voice.say("I need text-message permission, sir. Open the Friday app once and allow it, then try again.")
+            Log.w(TAG, "SMS send blocked — no SEND_SMS permission"); return
+        }
+        try {
+            @Suppress("DEPRECATION")
+            val sm: SmsManager? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                applicationContext.getSystemService(SmsManager::class.java)
+            else SmsManager.getDefault()
+            if (sm == null) { Voice.say("Texting isn't available on this phone, sir."); return }
+            val parts = sm.divideMessage(body)
+            if (parts.size > 1) sm.sendMultipartTextMessage(num, null, parts, null, null)
+            else sm.sendTextMessage(num, null, body, null, null)
+            Voice.say("Sent to $name, sir.")
+            Log.i(TAG, "SMS sent to $name")
+        } catch (e: Exception) {
+            Log.w(TAG, "SMS send failed: ${e.message}")
+            Voice.say("The text didn't go through, sir.")
+        }
     }
 
     // ── "Friday, who's calling?" — read the caller ID aloud (read-only) ──────
