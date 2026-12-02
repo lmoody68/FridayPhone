@@ -1117,9 +1117,13 @@ class ListenerService : Service() {
         // Only Les reaches here (the voiceprint gate is above). Never during a call/ring or a pending dial —
         // call control owns those states. The ARGUMENT (artist/app/url) is re-transcribed by Whisper.
         if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday")) {
-            val gw = text.split(Regex("\\s+"))
-            val verbHit = gw.any { it in GENERAL_VERBS } ||
-                text.contains("go to") || text.contains("look up") || text.contains("navigate to")
+            // Only a LEADING verb is a command ("Friday play jazz"). A verb buried in a question
+            // ("what is his most famous play") is NOT — that falls through to the brain.
+            val lead = text.split(Regex("\\s+")).dropWhile { it in setOf("hey", "friday", "freddy", "fridays", "ok", "okay") }
+            val first = lead.firstOrNull() ?: ""
+            val second = lead.getOrNull(1) ?: ""
+            val verbHit = first in GENERAL_VERBS || first == "go" || first == "navigate" ||
+                first == "browse" || first == "visit" || (first == "look" && second == "up")
             if (verbHit) {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastGeneral < COOLDOWN_MS) { Log.i(TAG, "general cmd cooldown: \"$text\""); return }
@@ -1133,8 +1137,9 @@ class ListenerService : Service() {
         // weather via last-known location + Open-Meteo). Placed AFTER the verb block so "play ... time" = music.
         if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday") &&
             (text.contains("weather") || text.contains("temperature") || text.contains("how hot") ||
-             text.contains("how cold") || text.contains(" time") || text.contains("the time") ||
-             text.contains(" date") || text.contains("what day"))) {
+             text.contains("how cold") || text.contains("what time") || text.contains("the time") ||
+             text.contains("time is it") || text.contains("the date") || text.contains("what day") ||
+             text.contains("what's the date"))) {
             val now = SystemClock.elapsedRealtime()
             if (now - lastGeneral < COOLDOWN_MS) { Log.i(TAG, "query cooldown: \"$text\""); return }
             lastGeneral = now
@@ -1152,8 +1157,13 @@ class ListenerService : Service() {
             val callish = text.contains("call") || text.contains(" hang") || text.contains("answer") ||
                 text.contains("voicemail") || text.contains("disconnect") || text.contains("pick up") ||
                 whoActions.any { text.contains(it) }
+            val wc = text.trim().split(Regex("\\s+")).size
+            // Catch-all: an idle "friday" utterance that matched no specific command → re-transcribe with
+            // Whisper and route (device command → app; else → the brain). Not just the "[unk]" cases now, so
+            // natural questions work. Guarded: not a call command, not a dictation salad, not while another
+            // app holds the mic (Les talking to Claude Code etc.).
             if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday") &&
-                text.contains("[unk]") && !callish) {
+                !callish && wc <= 12 && !externalRecorderActive()) {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastGeneral < COOLDOWN_MS) { Log.i(TAG, "fallback cooldown: \"$text\""); return }
                 lastGeneral = now
