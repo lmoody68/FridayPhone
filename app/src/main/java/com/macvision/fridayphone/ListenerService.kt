@@ -572,12 +572,32 @@ class ListenerService : Service() {
             var t = (wt ?: "").lowercase().trim().removePrefix("hey ").trim()
             for (w in listOf("friday", "freddy", "fridays")) if (t.startsWith(w)) { t = t.removePrefix(w).trim(); break }
             t = t.trimStart(',', ' ').trim()
+            val courtesy = courtesyReply(t)
             when {
                 wt == null -> { Voice.say("I didn't quite catch that, sir."); done() }
                 t.isEmpty() -> { Voice.say("Yes, sir?"); done() }
+                courtesy != null -> { Voice.say(courtesy); done() }
                 looksLikeAsk(t) -> AskBrain.answer(applicationContext, stripAsk(t)) { done() }
                 else -> runCommand(t)                      // general router handles its own restore
             }
+        }
+    }
+
+    /** A warm reply to a thank-you or a greeting, or null if it's neither. Short + clean only. */
+    private fun courtesyReply(text: String): String? {
+        val t = text.lowercase().trim()
+        if (t.contains("[unk]")) return null                 // require a clean phrase
+        if (t.split(Regex("\\s+")).size > 6) return null      // courtesies are short
+        return when {
+            t.contains("thank") -> listOf("You're welcome, sir.", "Anytime, sir.",
+                "My pleasure, sir.", "Of course, sir.", "Happy to help, sir.").random()
+            t.contains("good morning") -> "Good morning, sir."
+            t.contains("good night") || t.contains("goodnight") -> "Good night, sir. Rest well."
+            t.contains("good evening") -> "Good evening, sir."
+            t.contains("good afternoon") -> "Good afternoon, sir."
+            t.contains("how are you") || t.contains("how you doing") || t.contains("how's it going") ->
+                "I'm well, sir, thank you — ready whenever you are."
+            else -> null
         }
     }
 
@@ -1025,6 +1045,11 @@ class ListenerService : Service() {
             Log.i(TAG, "voiceprint-bypass (${if (ringCallControl) "ring" else "in-call hangup"}): acting despite score=${VoiceLock.score(lastSpk)} (call-audio garble): \"$text\"")
         if (VoiceLock.isEnrolled()) Log.i(TAG, "accepted (voiceprint: Les, score=${VoiceLock.score(lastSpk)}): \"$text\"")
         Voice.forceSpeaker()   // Les (2026-11-29): the instant you activate Friday, the speaker comes on so EVERY reply is loud & clear
+        // ── COURTESY: "thank you" / greetings → a warm, instant spoken reply (no network, no "one moment"). ──
+        if (!inCall && !ringing && pendingCallNumber == null) {
+            val courtesy = courtesyReply(text)
+            if (courtesy != null) { Log.i(TAG, "courtesy: \"$text\""); Voice.say(courtesy); return }
+        }
         // "Friday, tell Claude/Jarvis <message>" → open-dictation relay (only Les reaches here when enrolled).
         if (!relayMode && text.contains("friday") &&
             (text.contains("tell claude") || text.contains("message claude") || text.contains("tell cloud") ||
@@ -1424,6 +1449,10 @@ class ListenerService : Service() {
             "friday google", "hey friday google", "friday look up", "hey friday look up",
             // "Ask Friday anything" — general assistant; the question lands in [unk] + Whisper re-transcribes it.
             "friday ask", "hey friday ask", "friday ask me", "hey friday ask me", "friday i have a question",
+            // courtesy — thank-you + greetings, answered instantly with a warm reply.
+            "friday thank you", "thank you friday", "thanks friday", "friday thanks", "thank you", "thanks",
+            "thank you so much", "hey friday thank you", "good morning friday", "friday good morning",
+            "good night friday", "friday good night", "friday how are you", "hey friday how are you",
             // spoken-answer queries (time / date / weather)
             "friday what time is it", "friday what's the time", "friday the time", "friday what time",
             "hey friday what time is it", "hey friday what's the time",
