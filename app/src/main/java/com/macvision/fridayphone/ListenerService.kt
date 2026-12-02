@@ -577,8 +577,8 @@ class ListenerService : Service() {
                 wt == null -> { Voice.say("I didn't quite catch that, sir."); done() }
                 t.isEmpty() -> { Voice.say("Yes, sir?"); done() }
                 courtesy != null -> { Voice.say(courtesy); done() }
-                looksLikeAsk(t) -> AskBrain.answer(applicationContext, stripAsk(t)) { done() }
-                else -> runCommand(t)                      // general router handles its own restore
+                isDeviceCommand(t) -> runCommand(t)        // a clear device command → the app router
+                else -> AskBrain.answer(applicationContext, stripAsk(t)) { done() }   // DEFAULT: ask the brain
             }
         }
     }
@@ -600,6 +600,23 @@ class ListenerService : Service() {
         }
     }
 
+    /**
+     * Is this transcribed text a DEVICE command (play/open/call/mirror/car/…) rather than a question for the
+     * brain? Used by the Whisper fallback, which now defaults everything else to the brain — so Les can just
+     * say "Hey Friday, <anything>" and get an answer without the word "ask".
+     */
+    private fun isDeviceCommand(t: String): Boolean {
+        val first = t.split(Regex("\\s+")).firstOrNull() ?: return false
+        val verbs = setOf("play", "launch", "open", "start", "run", "go", "goto", "navigate", "browse",
+            "visit", "search", "google", "mirror", "pause", "resume", "unpause", "continue", "next",
+            "skip", "previous", "volume", "louder", "quieter", "mute", "unmute", "stop", "call", "dial",
+            "scan", "diagnose", "clear", "turn")
+        if (first in verbs) return true
+        return t.contains("mirror") || t.contains("my laptop") || t.contains("use scope") ||
+            t.contains("diagnose my") || t.contains("clear the codes") || t.contains("check my car") ||
+            t.contains("check engine light") || t.contains("ready for inspection")
+    }
+
     /** Does the transcribed text read like a question / "ask" for the brain (vs. a device command)? */
     private fun looksLikeAsk(t: String): Boolean {
         if (t.startsWith("ask ") || t.startsWith("ask,") || t == "ask") return true
@@ -613,7 +630,7 @@ class ListenerService : Service() {
     // Rolling ~4s PCM ring buffer of the idle mic, so a one-shot "Friday play X" can be re-transcribed by
     // Whisper. Kept short so it holds the command, not a run of prior conversation.
     private val ringLock = Any()
-    private val ring = ShortArray(SAMPLE_RATE.toInt() * 4)
+    private val ring = ShortArray(SAMPLE_RATE.toInt() * 6)   // ~6s so a full spoken question isn't clipped
     private var ringPos = 0
     private var ringFilled = false
     private fun appendRing(buf: ShortArray, n: Int) {
