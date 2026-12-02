@@ -11,8 +11,8 @@ android {
         applicationId = "com.macvision.fridayphone"
         minSdk = 26
         targetSdk = 34
-        versionCode = 76
-        versionName = "0.31.1-car"
+        versionCode = 77
+        versionName = "0.32.0-ask"
 
         // In-call "Friday, tell Claude …" relay. The KEY is injected from a GitHub Actions secret at
         // build time (repo is PUBLIC → never hard-code it); empty on a local build, which just 403s.
@@ -32,6 +32,9 @@ android {
         // "Hey Friday, diagnose my car" emails the report through the A.C.E. backend (same endpoint the
         // web app uses; it archives + sends to Les's Yahoo). No secret — it only sends to the fixed owner.
         buildConfigField("String", "ACE_EMAIL_URL", "\"https://ace.mac-vision.com/api/email\"")
+        // "Hey Friday, ask <anything>" → JARVIS's own brain (VULCAN router, keyless, OpenAI-class) → spoken
+        // answer. Private + free; runs on Les's server, not a cloud assistant.
+        buildConfigField("String", "ASK_URL", "\"https://vulcan.mac-vision.com/v1/complete\"")
     }
 
     // Fixed signing key so every build has the SAME signature → updates install in place

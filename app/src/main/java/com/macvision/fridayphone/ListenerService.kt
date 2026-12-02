@@ -528,6 +528,34 @@ class ListenerService : Service() {
         callHandler.postDelayed({ restoreAudio() }, 1500)
     }
 
+    /**
+     * "Friday ask <question>" — the Alexa-style assistant. Re-transcribe the full question with Whisper (same
+     * rolling-buffer capture the general commands use), then hand it to the JARVIS brain and speak the answer.
+     */
+    private fun handleAskCommand(voskText: String) {
+        duckAudio()
+        Voice.say("Let me think, sir.")
+        val pcm = snapshotRing()
+        val done = { callHandler.postDelayed({ restoreAudio() }, 1500) }
+        if (pcm.size < (SAMPLE_RATE.toInt() / 2)) {
+            AskBrain.answer(applicationContext, stripAsk(voskText)) { done() }
+            return
+        }
+        postToWhisper(pcm) { whisperText ->
+            AskBrain.answer(applicationContext, stripAsk(whisperText ?: voskText)) { done() }
+        }
+    }
+
+    /** Pull the actual question out — drop a leading wake word and the leading "ask". */
+    private fun stripAsk(text: String): String {
+        var t = text.lowercase().trim().removePrefix("hey ").trim()
+        for (w in listOf("friday", "freddy", "fridays")) if (t.startsWith(w)) { t = t.removePrefix(w).trim(); break }
+        val idx = t.indexOf("ask")
+        if (idx in 0..6) t = t.substring(idx + 3).trim()          // strip only a LEADING "ask"
+        t = t.removePrefix("me").trim().removePrefix("about").trim()
+        return t.trimStart(',', ' ').trim()
+    }
+
     // Rolling ~4s PCM ring buffer of the idle mic, so a one-shot "Friday play X" can be re-transcribed by
     // Whisper. Kept short so it holds the command, not a run of prior conversation.
     private val ringLock = Any()
@@ -998,6 +1026,17 @@ class ListenerService : Service() {
                 return
             }
         }
+        // ── ASK FRIDAY ANYTHING: "Friday ask <question>" → Whisper → JARVIS brain (VULCAN) → spoken answer. ──
+        // Additive and explicit: only the "ask" keyword triggers it, so no existing command is affected. The
+        // question (everything after "ask") lands in [unk] and is re-transcribed by Whisper, like a search arg.
+        if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday") &&
+            text.split(Regex("\\s+")).contains("ask")) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastGeneral < COOLDOWN_MS) { Log.i(TAG, "ask cooldown: \"$text\""); return }
+            lastGeneral = now
+            Log.i(TAG, "ask trigger: \"$text\"")
+            handleAskCommand(text); return
+        }
         // ── GENERAL ASSISTANT COMMANDS (idle only): "Friday play / launch / open / go to / search …" ──
         // Only Les reaches here (the voiceprint gate is above). Never during a call/ring or a pending dial —
         // call control owns those states. The ARGUMENT (artist/app/url) is re-transcribed by Whisper.
@@ -1331,6 +1370,8 @@ class ListenerService : Service() {
             "friday open", "hey friday open", "friday start", "hey friday start",
             "friday go to", "hey friday go to", "friday search", "hey friday search",
             "friday google", "hey friday google", "friday look up", "hey friday look up",
+            // "Ask Friday anything" — general assistant; the question lands in [unk] + Whisper re-transcribes it.
+            "friday ask", "hey friday ask", "friday ask me", "hey friday ask me", "friday i have a question",
             // spoken-answer queries (time / date / weather)
             "friday what time is it", "friday what's the time", "friday the time", "friday what time",
             "hey friday what time is it", "hey friday what's the time",
