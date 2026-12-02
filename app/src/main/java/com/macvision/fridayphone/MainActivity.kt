@@ -246,6 +246,10 @@ class MainActivity : AppCompatActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS)
             != PackageManager.PERMISSION_GRANTED
         ) needed += Manifest.permission.READ_CONTACTS
+        // Location for weather + "near me" places (agentic). Fine gives accurate distances.
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) needed += Manifest.permission.ACCESS_FINE_LOCATION
         // BLE to the OBD-II adapter for "Hey Friday, diagnose my car" (Android 12+ runtime perms).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN)

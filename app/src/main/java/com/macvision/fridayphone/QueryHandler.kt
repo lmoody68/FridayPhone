@@ -72,8 +72,8 @@ object QueryHandler {
         }.start()
     }
 
-    /** Last-known location from the network/passive providers (COARSE is plenty for weather). */
-    private fun lastLocation(ctx: Context): Pair<Double, Double>? {
+    /** Last-known location from the network/passive providers (COARSE is plenty; FINE if granted). Shared. */
+    fun lastLocation(ctx: Context): Pair<Double, Double>? {
         val coarse = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val fine = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!coarse && !fine) { Log.w(TAG, "weather: no location permission"); return null }
