@@ -1358,6 +1358,16 @@ class ListenerService : Service() {
             "friday run a diagnostic", "friday run a diagnostic on the car", "friday read my car",
             "hey friday diagnose my car", "hey friday diagnose my vehicle", "hey friday scan my car",
             "hey friday check my car", "hey friday run a diagnostic", "hey friday read my car",
+            // clear codes / turn off the check engine light (confirm with "Friday yes")
+            "friday clear the codes", "friday clear my codes", "friday clear the code",
+            "friday turn off the check engine light", "friday turn off the engine light",
+            "friday reset the check engine light", "friday cut off the check engine light",
+            "hey friday clear the codes", "hey friday turn off the check engine light",
+            "hey friday cut off the check engine light", "friday no",
+            // "is my car ready for inspection?" — readiness monitors
+            "friday is my car ready for inspection", "friday is my car ready", "friday ready for inspection",
+            "friday am i ready for inspection", "hey friday is my car ready for inspection",
+            "hey friday ready for inspection",
             "[unk]"
         )
 

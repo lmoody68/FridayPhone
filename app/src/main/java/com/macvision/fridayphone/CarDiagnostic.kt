@@ -27,16 +27,58 @@ object CarDiagnostic {
     private const val KEY_VIN = "last_vin"
 
     @Volatile private var busy = false
+    // Confirm-gate for the ONE write (clearing codes): "clear the codes" arms it, "Friday yes" within the
+    // window fires it. A write to the car must never happen without Les's explicit confirmation.
+    @Volatile private var awaitingClear = false
+    @Volatile private var clearDeadline = 0L
 
-    /** Returns a spoken confirmation if this was a car-diagnostic command, else null. */
+    /** Returns a spoken reply if this was a car command (diagnose / clear codes / readiness), else null. */
     fun handle(ctx: Context, text: String): String? {
         val t = text.lowercase()
+
+        // 1) pending clear-codes confirmation window
+        if (awaitingClear && System.currentTimeMillis() <= clearDeadline) {
+            if (Regex("\\b(yes|yeah|yep|yup|confirm|do it)\\b").containsMatchIn(t)) {
+                awaitingClear = false
+                if (busy) return "One moment, sir — I'm still on the car."
+                busy = true
+                Thread { try { runClear(ctx.applicationContext) } finally { busy = false } }.start()
+                return "Clearing the codes now, sir."
+            }
+            if (Regex("\\b(no|cancel|never ?mind|stop|leave it)\\b").containsMatchIn(t)) {
+                awaitingClear = false
+                return "Okay, sir — I'll leave the codes as they are."
+            }
+        } else if (awaitingClear) {
+            awaitingClear = false                           // window expired
+        }
+
         val carWord = t.contains("car") || t.contains("vehicle") || t.contains("engine")
+
+        // 2) clear codes / turn off the check engine light (arms the confirm gate)
+        if ((t.contains("clear") && (t.contains("code") || carWord)) ||
+            ((t.contains("turn off") || t.contains("cut off") || t.contains("reset")) &&
+                (t.contains("check engine") || t.contains("engine light") || (t.contains("light") && carWord)))) {
+            awaitingClear = true
+            clearDeadline = System.currentTimeMillis() + 15000L
+            return "That will clear the codes and turn the light off — but it won't fix the cause, and it resets " +
+                "your emissions readiness. Say Friday yes to clear, or Friday no to leave it."
+        }
+
+        // 3) "is my car ready for inspection?" — read the emissions readiness monitors
+        if ((t.contains("ready") && (t.contains("inspection") || t.contains("smog") || t.contains("emission") || carWord)) ||
+            (t.contains("pass") && t.contains("inspection"))) {
+            if (busy) return "I'm still reading your car, sir — one moment."
+            busy = true
+            Thread { try { runReadiness(ctx.applicationContext) } finally { busy = false } }.start()
+            return "Checking your readiness monitors now, sir. Give me a moment to connect."
+        }
+
+        // 4) diagnose / scan / check my car
         val diagnose = t.contains("diagnos") ||
             ((t.contains("scan") || t.contains("check") || t.contains("read") || t.contains("test")) && carWord) ||
             (t.contains("run") && t.contains("diagnostic"))
         if (!diagnose) return null
-
         if (busy) return "I'm still reading your car, sir — one moment."
         busy = true
         Thread { try { runDiagnostic(ctx.applicationContext) } finally { busy = false } }.start()
@@ -94,6 +136,83 @@ object CarDiagnostic {
         "not-found", "no-scan" -> "I couldn't find your car's adapter, sir. Make sure the scanner is plugged in and the ignition is on."
         "no-bt" -> "This phone has no Bluetooth available, sir."
         else -> "I couldn't connect to your car's adapter, sir. Check that it's plugged in and the ignition is on, then try again."
+    }
+
+    // ── clear codes (the ONE gated write — Mode 04) ─────────────────────────────
+    private fun runClear(ctx: Context) {
+        val obd = ObdBle(ctx)
+        try {
+            try { obd.connect() } catch (e: ObdBle.ObdException) { speak(connectError(e.code)); return }
+            obd.send("ATSP0"); obd.send("0100", 8000)
+            obd.send("04", 6000)                               // Mode 04: clear DTCs + turn the MIL off
+            Thread.sleep(1500)                                 // let the ECU settle before re-reading
+            val remaining = readDtcs(obd)
+            obd.close()
+            if (remaining.isEmpty()) {
+                speak("Done, sir — codes cleared and the check engine light is off. Now drive it normally for a " +
+                    "day or two and ask me to check it again. If the misfire comes back, it's a real fault, not " +
+                    "just leftover history — and that's your proof to take it back to the shop.")
+            } else {
+                val names = remaining.joinToString(", ") { "${spellCode(it)}, ${kb(it).d}" }
+                speak("I sent the clear, sir, but these came right back immediately: $names. That means it's an " +
+                    "active fault, not old history — worth taking straight back to the shop that did the work.")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "clear codes error: ${e.message}")
+            speak("Something went wrong clearing the codes, sir. Let's try that again in a moment.")
+        } finally {
+            obd.close()
+        }
+    }
+
+    // ── emissions readiness ("is my car ready for inspection?") — Mode 01 PID 01 ─
+    private val MON_CD = listOf(
+        "Catalyst", "Heated catalyst", "Evaporative system", "Secondary air system",
+        "A/C refrigerant", "Oxygen sensor", "Oxygen sensor heater", "E-G-R system"
+    )
+
+    private fun runReadiness(ctx: Context) {
+        val obd = ObdBle(ctx)
+        try {
+            try { obd.connect() } catch (e: ObdBle.ObdException) { speak(connectError(e.code)); return }
+            obd.send("ATSP0"); obd.send("0100", 8000)
+            val d = pidData(obd.send("0101", 6000), 0x01)
+            obd.close()
+            if (d == null || d.size < 4) {
+                speak("I couldn't read the readiness status, sir. Make sure the engine's on and try again."); return
+            }
+            val a = d[0]; val b = d[1]; val c = d[2]; val dd = d[3]
+            val milOn = (a and 0x80) != 0
+            val notReady = ArrayList<String>()
+            if ((b and 0x01) != 0 && (b and 0x10) != 0) notReady.add("Misfire")        // continuous monitors
+            if ((b and 0x02) != 0 && (b and 0x20) != 0) notReady.add("Fuel system")
+            if ((b and 0x04) != 0 && (b and 0x40) != 0) notReady.add("Components")
+            for (i in 0..7) if ((c and (1 shl i)) != 0 && (dd and (1 shl i)) != 0) notReady.add(MON_CD[i])
+
+            val sb = StringBuilder()
+            when {
+                notReady.isEmpty() -> {
+                    sb.append("Good news, sir — all your emissions monitors are complete, so the car is ready for inspection")
+                    sb.append(if (milOn) ". But heads up: the check engine light is still on, and that fails inspection on its own — get that cleared up first. "
+                              else ". You're good to go. ")
+                }
+                notReady.size == 1 && !milOn -> {
+                    sb.append("Almost ready, sir — only the ${notReady[0]} monitor hasn't finished. Most states let you " +
+                        "pass with one not ready, but drive it a bit more to be safe, then ask me again. ")
+                }
+                else -> {
+                    sb.append("Not ready yet, sir. ${notReady.size} monitors still need to finish: ${notReady.joinToString(", ")}. ")
+                    sb.append("Keep driving normally for a few more days, with some highway and some stop-and-go, then ask me again. ")
+                    if (milOn) sb.append("And the check engine light is on, which fails inspection by itself until it's fixed. ")
+                }
+            }
+            speak(sb.toString())
+        } catch (e: Exception) {
+            Log.w(TAG, "readiness error: ${e.message}")
+            speak("Something went wrong checking readiness, sir. Let's try that again in a moment.")
+        } finally {
+            obd.close()
+        }
     }
 
     // ── OBD decode helpers (ported from the A.C.E. web app) ─────────────────────
