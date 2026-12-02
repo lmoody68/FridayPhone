@@ -556,6 +556,41 @@ class ListenerService : Service() {
         return t.trimStart(',', ' ').trim()
     }
 
+    /**
+     * WHISPER FALLBACK — Les addressed Friday ("friday …") but Vosk's tiny grammar couldn't map what he
+     * said (it came back as "[unk]"). Rather than give up, re-transcribe the last few seconds with Whisper
+     * and route it: a question → the JARVIS brain (spoken answer), otherwise the general command router.
+     * This is what makes "Friday ask <anything>" reliable even when Vosk swallows the word "ask".
+     */
+    private fun handleUnrecognized() {
+        duckAudio()
+        Voice.say("One moment, sir.")
+        val pcm = snapshotRing()
+        val done = { callHandler.postDelayed({ restoreAudio() }, 1500) }
+        if (pcm.size < (SAMPLE_RATE.toInt() / 2)) { Voice.say("I didn't catch that, sir."); done(); return }
+        postToWhisper(pcm) { wt ->
+            var t = (wt ?: "").lowercase().trim().removePrefix("hey ").trim()
+            for (w in listOf("friday", "freddy", "fridays")) if (t.startsWith(w)) { t = t.removePrefix(w).trim(); break }
+            t = t.trimStart(',', ' ').trim()
+            when {
+                wt == null -> { Voice.say("I didn't quite catch that, sir."); done() }
+                t.isEmpty() -> { Voice.say("Yes, sir?"); done() }
+                looksLikeAsk(t) -> AskBrain.answer(applicationContext, stripAsk(t)) { done() }
+                else -> runCommand(t)                      // general router handles its own restore
+            }
+        }
+    }
+
+    /** Does the transcribed text read like a question / "ask" for the brain (vs. a device command)? */
+    private fun looksLikeAsk(t: String): Boolean {
+        if (t.startsWith("ask ") || t.startsWith("ask,") || t == "ask") return true
+        if (t.startsWith("question") || t.contains("i have a question") || t.contains("i got a question")) return true
+        val qwords = listOf("what", "what's", "whats", "how", "why", "who", "who's", "whos", "where",
+            "when", "is", "are", "can", "could", "does", "do", "should", "would", "which", "whose",
+            "tell me", "explain", "give me", "name a", "name the", "define")
+        return qwords.any { t == it || t.startsWith("$it ") }
+    }
+
     // Rolling ~4s PCM ring buffer of the idle mic, so a one-shot "Friday play X" can be re-transcribed by
     // Whisper. Kept short so it holds the command, not a run of prior conversation.
     private val ringLock = Any()
@@ -1067,6 +1102,23 @@ class ListenerService : Service() {
             QueryHandler.handle(applicationContext, text) { s -> Voice.say(s) }
             callHandler.postDelayed({ restoreAudio() }, 5000)
             return
+        }
+        // ── WHISPER FALLBACK: wake word + unrecognized content ("[unk]") → re-transcribe with Whisper and
+        //    route it (question → brain; otherwise general command). Catches "Friday ask <q>" when Vosk
+        //    swallowed "ask", and rescues any command its tiny grammar missed. Only Les reaches here.
+        //    Skip anything that looks like a (partial) call command, so call control keeps first priority.
+        run {
+            val callish = text.contains("call") || text.contains(" hang") || text.contains("answer") ||
+                text.contains("voicemail") || text.contains("disconnect") || text.contains("pick up") ||
+                whoActions.any { text.contains(it) }
+            if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday") &&
+                text.contains("[unk]") && !callish) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastGeneral < COOLDOWN_MS) { Log.i(TAG, "fallback cooldown: \"$text\""); return }
+                lastGeneral = now
+                Log.i(TAG, "whisper-fallback on: \"$text\"")
+                handleUnrecognized(); return
+            }
         }
         // Awaiting confirmation of an outbound call → ONLY a clean, SHORT yes/no matters. A salad
         // (Friday's own prompt echoed, or ambient) must never confirm. Never auto-dial.
