@@ -978,6 +978,16 @@ class ListenerService : Service() {
                 return
             }
         }
+        // ── CAR DIAGNOSTIC: "Friday, diagnose my car" → zero-tap native OBD read, spoken + emailed. ──
+        //    Fixed phrases; the whole read runs on a worker thread and speaks the result when done.
+        if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday")) {
+            val car = CarDiagnostic.handle(applicationContext, text)
+            if (car != null) {
+                Log.i(TAG, "car diagnostic: \"$text\"")
+                Voice.forceSpeaker(); Voice.say(car)
+                return
+            }
+        }
         // ── SCREEN MIRROR: "Friday, mirror my laptop" / "show me my laptop" / "stop mirroring" ──
         //    Fixed phrases → answered from on-device recognition (no argument to re-transcribe).
         if (!inCall && !ringing && pendingCallNumber == null && text.contains("friday")) {
@@ -1342,6 +1352,12 @@ class ListenerService : Service() {
             "hey friday volume down", "hey friday turn it down", "hey friday quieter",
             "friday stop the music", "friday stop music", "friday stop the song", "hey friday stop the music",
             "friday mute", "friday unmute", "hey friday mute",
+            // car diagnostic ("Hey Friday, diagnose my car") — zero-tap native OBD read.
+            "friday diagnose my car", "friday diagnose my vehicle", "friday diagnose the car",
+            "friday diagnose the vehicle", "friday scan my car", "friday check my car",
+            "friday run a diagnostic", "friday run a diagnostic on the car", "friday read my car",
+            "hey friday diagnose my car", "hey friday diagnose my vehicle", "hey friday scan my car",
+            "hey friday check my car", "hey friday run a diagnostic", "hey friday read my car",
             "[unk]"
         )
 

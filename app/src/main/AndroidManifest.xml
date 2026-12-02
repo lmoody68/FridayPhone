@@ -23,6 +23,14 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- "Friday, what's the weather?" — last-known COARSE location for the local forecast. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- "Hey Friday, diagnose my car" — BLE to the OBD-II adapter (Veepeak OBDCheck BLE+). On Android 12+
+         neverForLocation lets us scan without the location permission; legacy perms cover API 26-30. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <application
         android:allowBackup="true"

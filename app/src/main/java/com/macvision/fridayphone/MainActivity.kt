@@ -224,6 +224,15 @@ class MainActivity : AppCompatActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS)
             != PackageManager.PERMISSION_GRANTED
         ) needed += Manifest.permission.READ_CONTACTS
+        // BLE to the OBD-II adapter for "Hey Friday, diagnose my car" (Android 12+ runtime perms).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN)
+                != PackageManager.PERMISSION_GRANTED
+            ) needed += Manifest.permission.BLUETOOTH_SCAN
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED
+            ) needed += Manifest.permission.BLUETOOTH_CONNECT
+        }
 
         if (needed.isEmpty()) {
             ListenerService.start(this)

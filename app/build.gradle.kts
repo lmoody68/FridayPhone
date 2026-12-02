@@ -11,8 +11,8 @@ android {
         applicationId = "com.macvision.fridayphone"
         minSdk = 26
         targetSdk = 34
-        versionCode = 73
-        versionName = "0.29.0-mirror"
+        versionCode = 74
+        versionName = "0.30.0-car"
 
         // In-call "Friday, tell Claude …" relay. The KEY is injected from a GitHub Actions secret at
         // build time (repo is PUBLIC → never hard-code it); empty on a local build, which just 403s.
@@ -29,6 +29,9 @@ android {
         buildConfigField("String", "MIRROR_URL", "\"https://mirror.mac-vision.com/stream\"")
         buildConfigField("String", "MIRROR_URL_ALT", "\"http://100.84.145.57:8099/stream\"")
         buildConfigField("String", "MIRROR_KEY", "\"${System.getenv("FRIDAY_MIRROR_KEY") ?: ""}\"")
+        // "Hey Friday, diagnose my car" emails the report through the A.C.E. backend (same endpoint the
+        // web app uses; it archives + sends to Les's Yahoo). No secret — it only sends to the fixed owner.
+        buildConfigField("String", "ACE_EMAIL_URL", "\"https://ace.mac-vision.com/api/email\"")
     }
 
     // Fixed signing key so every build has the SAME signature → updates install in place
