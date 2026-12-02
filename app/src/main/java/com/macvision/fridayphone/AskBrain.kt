@@ -45,25 +45,37 @@ object AskBrain {
 
     private fun callVulcan(q: String): String? {
         val url = BuildConfig.ASK_URL
-        if (url.isBlank()) return null
+        if (url.isBlank()) { Log.w(TAG, "ask: no ASK_URL in build"); return null }
         val payload = JSONObject()
             .put("user", q).put("system", SYSTEM)
             .put("cost_tier", "free").put("task", "quick_answer")
             .put("max_tokens", 260).put("temperature", 0.4)
             .toString()
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.requestMethod = "POST"
-        c.connectTimeout = 8000; c.readTimeout = 30000; c.doOutput = true
-        c.setRequestProperty("Content-Type", "application/json")
-        c.setRequestProperty("User-Agent", "Mozilla/5.0")          // Cloudflare blocks the default UA
-        c.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-        val code = c.responseCode
-        val body = if (code in 200..299) c.inputStream.bufferedReader().use { it.readText() }
-                   else { Log.w(TAG, "ask HTTP $code"); "" }
-        c.disconnect()
-        if (body.isEmpty()) return null
-        val j = JSONObject(body)
-        if (!j.optBoolean("ok", false)) return null
-        return j.optString("text", "").trim().ifEmpty { null }
+        // Two attempts: a transient Cloudflare challenge or a momentary provider blip self-heals on retry.
+        for (attempt in 1..2) {
+            try {
+                val c = URL(url).openConnection() as HttpURLConnection
+                c.requestMethod = "POST"
+                c.connectTimeout = 10000; c.readTimeout = 30000; c.doOutput = true
+                c.instanceFollowRedirects = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.setRequestProperty("Accept", "application/json")
+                c.setRequestProperty("User-Agent", "Mozilla/5.0")       // Cloudflare blocks the default UA
+                c.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = c.responseCode
+                val stream = if (code in 200..299) c.inputStream else c.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                c.disconnect()
+                if (code !in 200..299) { Log.w(TAG, "ask attempt $attempt HTTP $code: ${body.take(140)}"); continue }
+                val j = JSONObject(body)
+                if (!j.optBoolean("ok", false)) { Log.w(TAG, "ask attempt $attempt ok=false: ${body.take(140)}"); continue }
+                val t = j.optString("text", "").trim()
+                if (t.isEmpty()) { Log.w(TAG, "ask attempt $attempt empty text"); continue }
+                return t
+            } catch (e: Exception) {
+                Log.w(TAG, "ask attempt $attempt ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+        return null
     }
 }
