@@ -20,6 +20,12 @@ object VoiceLock {
     // TV/far-end/background topped out at ~0.27. 0.32 sits in that gap → accepts Les, rejects noise.
     @Volatile var threshold = 0.32f               // cosine-sim floor for "this is Les" (Vosk x-vectors)
 
+    // CAR MODE (Les, 2026-12-03): on the car's Bluetooth mic Les's SAME commands dropped to ~0.24–0.34 (his
+    // "reset the codes" scored 0.312 and was wrongly rejected), while the car's road/engine noise sat ~0.21.
+    // In the car we relax the floor to 0.22 — above the measured noise, below his real car commands — so Friday
+    // stops rejecting him. Durable fix = re-enroll with a car sample to raise his car scores; this is the interim.
+    @Volatile var carThreshold = 0.22f
+
     @Volatile private var enrolled: FloatArray? = null
     @Volatile private var off = false             // lock disabled → fall fully open (the no-lockout escape)
     @Volatile private var loaded = false
@@ -61,6 +67,14 @@ object VoiceLock {
         val e = enrolled ?: return true                     // not enrolled → fall open
         if (spk == null || spk.isEmpty()) return false      // enrolled but utterance carried no voiceprint → reject
         return cosine(e, spk) >= threshold
+    }
+
+    /** Like [isLes] but with a caller-supplied floor — car mode passes the relaxed [carThreshold]. */
+    fun isLes(spk: FloatArray?, floor: Float): Boolean {
+        if (off) return true                                // lock disabled → everyone passes
+        val e = enrolled ?: return true                     // not enrolled → fall open
+        if (spk == null || spk.isEmpty()) return false      // enrolled but no voiceprint → reject
+        return cosine(e, spk) >= floor
     }
 
     /** The match score (for logging/tuning); -1 if nothing to compare. */

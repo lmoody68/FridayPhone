@@ -3,6 +3,7 @@ package com.macvision.fridayphone
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
@@ -28,6 +29,12 @@ object Voice {
     @Volatile private var ready = false
     @Volatile private var appCtx: Context? = null
     private val pending = ArrayList<String>()
+
+    // Audio focus — PAUSE the music while Friday talks, RESUME when she's done (Les, 2026-12-03: in the car her
+    // voice and the music played over each other). Requesting GAIN_TRANSIENT focus is what actually pauses other
+    // apps; the USAGE_ASSISTANT audio-attrs alone never did.
+    private var focusRequest: AudioFocusRequest? = null
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { }  // no-op; we only need the grab/release
 
     // Half-duplex ("one mouth"): while Friday is speaking — plus a short tail for the speaker echo to
     // die — the listener must ignore the mic, or she hears her own confirmation ("…say Friday stop to
@@ -68,9 +75,9 @@ object Voice {
         try {
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) { speakingNow = true }
-                override fun onDone(id: String?) { speakingNow = false; quietUntil = SystemClock.elapsedRealtime() + ECHO_TAIL_MS }
-                @Deprecated("deprecated base") override fun onError(id: String?) { speakingNow = false; quietUntil = SystemClock.elapsedRealtime() + ECHO_TAIL_MS }
-                override fun onError(id: String?, code: Int) { speakingNow = false; quietUntil = SystemClock.elapsedRealtime() + ECHO_TAIL_MS }
+                override fun onDone(id: String?) { speakingNow = false; quietUntil = SystemClock.elapsedRealtime() + ECHO_TAIL_MS; abandonFocus() }
+                @Deprecated("deprecated base") override fun onError(id: String?) { speakingNow = false; quietUntil = SystemClock.elapsedRealtime() + ECHO_TAIL_MS; abandonFocus() }
+                override fun onError(id: String?, code: Int) { speakingNow = false; quietUntil = SystemClock.elapsedRealtime() + ECHO_TAIL_MS; abandonFocus() }
             })
         } catch (_: Exception) {}
         try { t.language = Locale.UK } catch (_: Exception) {}
@@ -125,7 +132,42 @@ object Voice {
         val onBt = btAudioConnected()
         try { tts?.setAudioAttributes(if (onBt) ASSISTANT_ATTRS else ALARM_ATTRS) } catch (_: Exception) {}
         if (!onBt) forceSpeaker()   // only force the phone loudspeaker when NOT on car Bluetooth
-        try { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "friday") } catch (_: Exception) { speakingNow = false }
+        requestFocus()   // Les, 2026-12-03: grab TRANSIENT audio focus so the music PAUSES before she speaks
+        try { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "friday") } catch (_: Exception) { speakingNow = false; abandonFocus() }
+    }
+
+    // Pause OTHER audio (music) while Friday talks, then release so it resumes. AUDIOFOCUS_GAIN_TRANSIENT asks
+    // well-behaved apps to PAUSE (not just duck) — exactly what Les wants: hear only Friday, music back when done.
+    // Requested as USAGE_ASSISTANT (the correct "an assistant is speaking" signal) regardless of how this
+    // utterance is ROUTED (ALARM on the phone speaker / ASSISTANT on car Bluetooth).
+    private fun requestFocus() {
+        val am = appCtx?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(ASSISTANT_ATTRS)
+                    .setOnAudioFocusChangeListener(focusListener)
+                    .build()
+                focusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun abandonFocus() {
+        val am = appCtx?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+                focusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(focusListener)
+            }
+        } catch (_: Exception) {}
     }
 
     // Is a Bluetooth audio OUTPUT (car head-unit / BT speaker / earbuds) currently connected? Uses the

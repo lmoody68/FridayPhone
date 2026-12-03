@@ -1074,12 +1074,16 @@ class ListenerService : Service() {
         val inCallHangup = inCall && !ringing && text.contains("friday") && cleanPhrase &&
             hangupActions.any { text.contains(it) }
         val voiceGateBypass = ringCallControl || inCallHangup
-        if (VoiceLock.isEnrolled() && !VoiceLock.isLes(lastSpk) && !voiceGateBypass) {
-            Log.i(TAG, "ignored (voiceprint: not Les, score=${VoiceLock.score(lastSpk)}): \"$text\""); return
+        // CAR MODE (Les, 2026-12-03): on the car's Bluetooth mic Les's voiceprint scores lower (measured 0.24–0.34;
+        // his "reset the codes" was wrongly rejected at 0.312), so relax the floor to carThreshold while on car BT.
+        val onCar = Voice.btAudioConnected()
+        val voiceFloor = if (onCar) VoiceLock.carThreshold else VoiceLock.threshold
+        if (VoiceLock.isEnrolled() && !VoiceLock.isLes(lastSpk, voiceFloor) && !voiceGateBypass) {
+            Log.i(TAG, "ignored (voiceprint: not Les, score=${VoiceLock.score(lastSpk)} floor=$voiceFloor${if (onCar) " car" else ""}): \"$text\""); return
         }
-        if (voiceGateBypass && !VoiceLock.isLes(lastSpk))
+        if (voiceGateBypass && !VoiceLock.isLes(lastSpk, voiceFloor))
             Log.i(TAG, "voiceprint-bypass (${if (ringCallControl) "ring" else "in-call hangup"}): acting despite score=${VoiceLock.score(lastSpk)} (call-audio garble): \"$text\"")
-        if (VoiceLock.isEnrolled()) Log.i(TAG, "accepted (voiceprint: Les, score=${VoiceLock.score(lastSpk)}): \"$text\"")
+        if (VoiceLock.isEnrolled()) Log.i(TAG, "accepted (voiceprint: Les, score=${VoiceLock.score(lastSpk)} floor=$voiceFloor${if (onCar) " car" else ""}): \"$text\"")
         Voice.forceSpeaker()   // Les (2026-11-29): the instant you activate Friday, the speaker comes on so EVERY reply is loud & clear
         // ── MUTE / quiet mode (so she doesn't butt in while Les talks to Claude on the laptop) ──
         val wantsWake = text.contains("friday") && (text.contains("wake up") || text.contains("come back") ||
