@@ -11,8 +11,8 @@ android {
         applicationId = "com.macvision.fridayphone"
         minSdk = 26
         targetSdk = 34
-        versionCode = 89
-        versionName = "0.36.0-mute"
+        versionCode = 90
+        versionName = "0.37.0-hire"
 
         // In-call "Friday, tell Claude …" relay. The KEY is injected from a GitHub Actions secret at
         // build time (repo is PUBLIC → never hard-code it); empty on a local build, which just 403s.
@@ -35,6 +35,11 @@ android {
         // "Hey Friday, ask <anything>" → JARVIS's own brain (VULCAN router, keyless, OpenAI-class) → spoken
         // answer. Private + free; runs on Les's server, not a cloud assistant.
         buildConfigField("String", "ASK_URL", "\"https://vulcan.mac-vision.com/v1/complete\"")
+        // "Hey Friday, hire a resident named X who does Y" → the Nova City hire API (token-gated, on CT242).
+        // It creates a contained citizen via VULCAN and restarts the living city. Token from a GH Actions
+        // secret (repo is PUBLIC → never hard-code it); empty on a local build, which the API then 401s.
+        buildConfigField("String", "HIRE_URL", "\"https://novacity-hire.mac-vision.com/hire\"")
+        buildConfigField("String", "HIRE_TOKEN", "\"${System.getenv("NOVA_HIRE_TOKEN") ?: ""}\"")
     }
 
     // Fixed signing key so every build has the SAME signature → updates install in place

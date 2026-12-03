@@ -589,6 +589,8 @@ class ListenerService : Service() {
                 wt == null -> { Voice.say("I didn't quite catch that, sir."); done() }
                 t.isEmpty() -> { Voice.say("Yes, sir?"); done() }
                 courtesy != null -> { Voice.say(courtesy); done() }
+                // "hire a resident named X who does Y" → add a contained Nova City citizen (async; onDone restores audio)
+                HireAgent.handle(applicationContext, t) { done() } -> {}
                 // agentic: "X near me" / "take me to X" → GPS places + Maps navigation
                 PlacesAgent.handle(applicationContext, t) { s -> Voice.forceSpeaker(); Voice.say(s) } -> done()
                 isDeviceCommand(t) -> runCommand(t)        // a clear device command → the app router
