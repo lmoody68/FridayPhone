@@ -1337,6 +1337,9 @@ class ListenerService : Service() {
             msg = msg.replace(Regex("^\\s*(send a (text|message) to|text|message|tell|say to)\\s+", RegexOption.IGNORE_CASE), "")
             if (smsName.isNotBlank())
                 msg = msg.replace(Regex("^\\s*" + Regex.escape(smsName) + "[,.\\s]*", RegexOption.IGNORE_CASE), "")
+            // drop a stray leading false-start Whisper sometimes inserts ("Him, hey Kenny" → "hey Kenny")
+            msg = msg.replace(Regex("^(um|uh|hmm|hm|er|ah|mm|em|him|hey|yo)[,.\\s]+(?=(hey|hi|hello|yo)\\b)", RegexOption.IGNORE_CASE), "")
+            msg = msg.replace(Regex("^(um|uh|hmm|hm|er|ah|mm|em)[,.\\s]+", RegexOption.IGNORE_CASE), "")
             msg = msg.trim().trimStart(',', '.', ' ').trim()
             if (msg.isNotEmpty()) msg = msg[0].uppercaseChar() + msg.substring(1)
             if (msg.isEmpty()) {
