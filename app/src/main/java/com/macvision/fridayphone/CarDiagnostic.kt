@@ -53,6 +53,11 @@ object CarDiagnostic {
             awaitingClear = false                           // window expired
         }
 
+        // Car commands are short + direct ("Friday clear the codes" / "diagnose my car"). A long
+        // descriptive sentence ("Friday is trying to clear the codes on my car") is Les talking ABOUT
+        // the car, not a command — ignore it so dictation can't misfire the clear/diagnose/readiness.
+        if (t.trim().split(Regex("\\s+")).size > 8) return null
+
         val carWord = t.contains("car") || t.contains("vehicle") || t.contains("engine")
 
         // 2) clear codes / turn off the check engine light (arms the confirm gate)

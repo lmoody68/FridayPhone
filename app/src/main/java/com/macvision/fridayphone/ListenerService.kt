@@ -134,6 +134,10 @@ class ListenerService : Service() {
     private var smsStartMs = 0L
     private val SMS_WINDOW_MS = 30000L
 
+    // ── MUTE / quiet mode: "Friday go to sleep" silences her (while Les works with Claude) until
+    //    "Friday wake up". A ringing call still gets through so she never makes him miss one. ──
+    @Volatile private var muted = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -1075,6 +1079,18 @@ class ListenerService : Service() {
             Log.i(TAG, "voiceprint-bypass (${if (ringCallControl) "ring" else "in-call hangup"}): acting despite score=${VoiceLock.score(lastSpk)} (call-audio garble): \"$text\"")
         if (VoiceLock.isEnrolled()) Log.i(TAG, "accepted (voiceprint: Les, score=${VoiceLock.score(lastSpk)}): \"$text\"")
         Voice.forceSpeaker()   // Les (2026-11-29): the instant you activate Friday, the speaker comes on so EVERY reply is loud & clear
+        // ── MUTE / quiet mode (so she doesn't butt in while Les talks to Claude on the laptop) ──
+        val wantsWake = text.contains("friday") && (text.contains("wake up") || text.contains("come back") ||
+            text.contains("i need you") || text.contains("you awake") || text.contains("you there") || text.contains("unmute"))
+        val wantsMute = text.contains("friday") && (text.contains("be quiet") || text.contains("go to sleep") ||
+            text.contains("stand by") || text.contains("hush") || text.contains("quiet down") || text.contains("go quiet"))
+        if (muted) {
+            if (wantsWake) { muted = false; Log.i(TAG, "unmuted"); Voice.say("I'm back, sir."); return }
+            if (!ringing) { Log.i(TAG, "muted — ignoring: \"$text\""); return }   // during a ring, let call control still work
+        } else if (wantsMute) {
+            muted = true; Log.i(TAG, "muted by voice")
+            Voice.say("Okay, sir — I'll stay quiet. Say Friday wake up when you need me."); return
+        }
         // ── SMS compose state machine (after "Friday text <name>") ──
         if (smsState != 0) {
             if (System.currentTimeMillis() - smsStartMs > SMS_WINDOW_MS) {
@@ -1598,6 +1614,10 @@ class ListenerService : Service() {
             "friday thank you", "thank you friday", "thanks friday", "friday thanks", "thank you", "thanks",
             "thank you so much", "hey friday thank you", "good morning friday", "friday good morning",
             "good night friday", "friday good night", "friday how are you", "hey friday how are you",
+            // mute / quiet mode (so she doesn't butt in while Les works with Claude) + wake back up.
+            "friday be quiet", "hey friday be quiet", "friday go to sleep", "hey friday go to sleep",
+            "friday hush", "friday stand by", "friday go quiet",
+            "friday wake up", "hey friday wake up", "friday come back", "friday i need you", "friday you there",
             // spoken-answer queries (time / date / weather)
             "friday what time is it", "friday what's the time", "friday the time", "friday what time",
             "hey friday what time is it", "hey friday what's the time",
