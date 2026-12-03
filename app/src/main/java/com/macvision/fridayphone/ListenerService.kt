@@ -1330,9 +1330,17 @@ class ListenerService : Service() {
             Voice.say("I didn't catch the message, sir — say it again."); return      // stay in state 1
         }
         postToWhisper(pcm) { wt ->
-            val msg = (wt ?: "").trim().trimStart(',', ' ').trim()
+            // Strip a re-stated command out of the body ("Hey Friday, text Chris. <message>") so Chris
+            // gets just the message. People naturally repeat the whole command when prompted.
+            var msg = (wt ?: "").trim()
+            msg = msg.replace(Regex("^\\s*(hey\\s+)?(freddy|fridays?)[,.\\s]*", RegexOption.IGNORE_CASE), "")
+            msg = msg.replace(Regex("^\\s*(send a (text|message) to|text|message|tell|say to)\\s+", RegexOption.IGNORE_CASE), "")
+            if (smsName.isNotBlank())
+                msg = msg.replace(Regex("^\\s*" + Regex.escape(smsName) + "[,.\\s]*", RegexOption.IGNORE_CASE), "")
+            msg = msg.trim().trimStart(',', '.', ' ').trim()
+            if (msg.isNotEmpty()) msg = msg[0].uppercaseChar() + msg.substring(1)
             if (msg.isEmpty()) {
-                Voice.say("I didn't catch that, sir — say the message again.")
+                Voice.say("I didn't catch the message, sir — just say what you'd like to tell $smsName.")
                 callHandler.postDelayed({ restoreAudio() }, 1200); return@postToWhisper
             }
             smsBody = msg
