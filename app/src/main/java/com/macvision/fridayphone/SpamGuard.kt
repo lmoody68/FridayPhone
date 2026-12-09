@@ -8,13 +8,16 @@ package com.macvision.fridayphone
  * No network — the decision is local and instant so it fires inside the short ring window (a homelab
  * spam-lookup can tighten it later, but the base engine never depends on it).
  *
- * Policy (Les, 2026-12-09): SCREEN anyone NOT in his contacts, PLUS carrier/heuristic spam — all sent
- * to VOICEMAIL (never hard-rejected, so he still gets the message and can call back). His own systems
- * (JARVIS, Friday, Nova City, Legion, Cipher…) are hard-whitelisted so escalation calls always get through.
+ * Policy (Les, 2026-12-09, REVISED): a caller NOT in his contacts — or a likely spoof / carrier-flagged
+ * spam — makes Friday ASK him first ("this caller isn't in your contacts — send to voicemail?"), so legit
+ * unknown callers (jobs, the VA, Millersville, the school) are NEVER auto-voicemailed without his say-so.
+ * Only a number he EXPLICITLY blocked is auto-sent to voicemail. His own systems (JARVIS, Friday, Nova
+ * City, Legion, Cipher…) are hard-whitelisted and always ring straight through.
  */
 object SpamGuard {
 
-    enum class Verdict { ALLOW, SCREEN }
+    // ALLOW = ring through · ASK = Friday asks Les "send to voicemail?" (yes/no) · SCREEN = auto-voicemail (block-list only)
+    enum class Verdict { ALLOW, ASK, SCREEN }
     data class Decision(val verdict: Verdict, val reason: String)
 
     /**
@@ -91,15 +94,15 @@ object SpamGuard {
         if (l10.isNotEmpty() && l10 in contactDigits) return Decision(Verdict.ALLOW, "a saved contact")
         if (low.isNotEmpty() && isContactName(low, contactNames)) return Decision(Verdict.ALLOW, "a saved contact")
 
-        // 5. Carrier / caller-ID flagged it as spam.
-        if (spamLabel) return Decision(Verdict.SCREEN, "flagged as spam by your carrier")
+        // 5. Carrier / caller-ID flagged it as spam → ASK before voicemail (he still approves).
+        if (spamLabel) return Decision(Verdict.ASK, "flagged as spam by your carrier")
 
-        // 6. Neighbor-spoofing: same area code + prefix as the user's own number (classic spam tell).
+        // 6. Neighbor-spoofing: same area code + prefix as the user's own number (classic spam tell) → ASK.
         if (!myNpaNxx.isNullOrEmpty() && l10.length >= 6 && l10.take(6) == myNpaNxx)
-            return Decision(Verdict.SCREEN, "a likely spoofed neighbor number")
+            return Decision(Verdict.ASK, "a likely spoofed neighbor number")
 
-        // 7. Policy: screen anyone not in contacts (Les's choice) → voicemail.
-        if (screenUnknown) return Decision(Verdict.SCREEN, "not in your contacts")
+        // 7. Policy: a caller not in contacts → ASK Les first (never auto-voicemail a possible job/VA/school call).
+        if (screenUnknown) return Decision(Verdict.ASK, "not in your contacts")
 
         // 8. Screening narrowed off and nothing flagged it → let it ring.
         return Decision(Verdict.ALLOW, "no spam signal")

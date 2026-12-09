@@ -100,7 +100,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:gravity="center"
-            android:text="When ON, callers NOT in your contacts (and anything your carrier flags as spam) are sent straight to voicemail. Your own systems — JARVIS, Nova City, Legion — always ring through."
+            android:text="When ON and an unknown caller rings, Friday ASKS you first — 'this caller isn't in your contacts, send to voicemail?' — and you say Friday yes or Friday no. Nothing is auto-sent to voicemail except numbers you've blocked. Your contacts and your own systems (JARVIS, Nova City, Legion) always ring straight through."
             android:textSize="13sp" />
 
         <TextView

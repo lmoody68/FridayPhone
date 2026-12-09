@@ -23,6 +23,8 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.Uri
+import android.provider.ContactsContract
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -737,10 +739,17 @@ class ListenerService : Service() {
     @Volatile private var ringScreened = false
     private var screenRunnable1: Runnable? = null
     private var screenRunnable2: Runnable? = null
+    // Confirm-first screening (Les, 2026-12-09): a non-contact/suspicious caller makes Friday ASK
+    // "send to voicemail?" and wait for his yes/no — nothing is auto-voicemailed except block-list numbers.
+    @Volatile private var awaitingScreenDecision = false
+    private var screenAskMs = 0L
+    private var screenAskWho = ""
+    private val SCREEN_ASK_WINDOW_MS = 30_000L
 
     /** A call started ringing → schedule screening once the ring screen (caller + any spam label) renders. */
     private fun onRingStart() {
         ringScreened = false
+        awaitingScreenDecision = false
         lastIncomingName = null
         lastIncomingDigits = ""
         if (!Prefs(this).spamGuardEnabled) return
@@ -766,6 +775,15 @@ class ListenerService : Service() {
         lastIncomingName = info.name
         lastIncomingDigits = SpamGuard.last10(info.number)
 
+        // Authoritative contact check FIRST: ask Android directly if this number is saved — this handles
+        // every number format AND all contacts (e.g. Kenny saved as "Kenneth"), which the name/heuristic
+        // match could miss. A real saved contact rings straight through, no prompt.
+        if (isDeviceContact(info.number)) {
+            Log.i(TAG, "SpamGuard: '${info.name}' / $lastIncomingDigits is a saved contact -> ALLOW (ring)")
+            ringScreened = true
+            return
+        }
+
         // Match-sets from the already-loaded on-device contacts (never leave the phone).
         val contactNames = HashSet<String>()
         for (k in contactMap.keys) contactNames.add(k.lowercase())
@@ -781,13 +799,37 @@ class ListenerService : Service() {
             myNpaNxx = myNpaNxx, screenUnknown = prefs.screenUnknownCallers
         )
         Log.i(TAG, "SpamGuard: name='${info.name}' num=$lastIncomingDigits spam=${info.spam} -> ${decision.verdict} (${decision.reason})")
-        if (decision.verdict == SpamGuard.Verdict.SCREEN) {
-            ringScreened = true
-            cancelCallScreen()
-            val who = info.name?.takeIf { n -> n.isNotBlank() && n.any { c -> c.isLetter() } && n.length <= 24 }
-            val lead = if (who != null) "$who is ${decision.reason}" else "This caller is ${decision.reason}"
-            CallController.voicemail(applicationContext, "$lead, sir — sending to voicemail.")
+        val who = info.name?.takeIf { n -> n.isNotBlank() && n.any { c -> c.isLetter() } && n.length <= 24 }
+        val lead = if (who != null) "$who is ${decision.reason}" else "This caller is ${decision.reason}"
+        when (decision.verdict) {
+            // Block-list number → the only case Les pre-approved for auto-voicemail.
+            SpamGuard.Verdict.SCREEN -> {
+                ringScreened = true
+                cancelCallScreen()
+                CallController.voicemail(applicationContext, "$lead, sir — sending to voicemail.")
+            }
+            // Not a contact / carrier-spam / spoof → ASK Les first; do nothing until he says yes/no.
+            SpamGuard.Verdict.ASK -> {
+                ringScreened = true          // don't ask twice on the 2nd screen pass
+                cancelCallScreen()
+                screenAskWho = who ?: ""
+                awaitingScreenDecision = true
+                screenAskMs = System.currentTimeMillis()
+                Voice.forceSpeaker()
+                Voice.say("$lead, sir. Shall I send it to voicemail? Say Friday yes, or Friday no.")
+            }
+            SpamGuard.Verdict.ALLOW -> { /* known/trusted → let it ring */ }
         }
+    }
+
+    /** Authoritative on-device check: is this number saved in the user's contacts? (ContactsContract, read-only, never leaves the phone.) */
+    private fun isDeviceContact(number: String?): Boolean {
+        val n = number?.trim().orEmpty()
+        if (n.filter { it.isDigit() }.length < 7) return false
+        return try {
+            val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(n))
+            contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup._ID), null, null, null)?.use { it.moveToFirst() } ?: false
+        } catch (_: Exception) { false }
     }
 
     /** Idle wake-word listener (not in a connected call): MIC source + full grammar (incl. contacts). */
@@ -1174,6 +1216,21 @@ class ListenerService : Service() {
                     smsState = 0; Voice.say("Okay, I won't send it, sir."); return
                 }
                 return
+            }
+        }
+        // ── Call-screening confirm: Friday asked "this caller isn't in your contacts — send to voicemail?" → yes/no. ──
+        if (awaitingScreenDecision) {
+            if (!ringing || inCall || System.currentTimeMillis() - screenAskMs > SCREEN_ASK_WINDOW_MS) {
+                awaitingScreenDecision = false   // ring ended / timed out → leave the call alone (let it ring)
+            } else if (Regex("\\b(yes|yeah|yep|yup|sure|do it|send it|send them|voicemail|voice mail)\\b").containsMatchIn(text)) {
+                awaitingScreenDecision = false
+                val lead = if (screenAskWho.isNotBlank()) screenAskWho else "This caller"
+                CallController.voicemail(applicationContext, "$lead — sending to voicemail, sir."); return
+            } else if (Regex("\\b(no|nope|leave it|let it ring|keep ringing|ignore it)\\b").containsMatchIn(text)) {
+                awaitingScreenDecision = false
+                Voice.say("Okay, sir — I'll let it ring."); return
+            } else {
+                awaitingScreenDecision = false   // any other command (e.g. "Friday answer the call") → drop the ask, let normal handling run
             }
         }
         // ── COURTESY: "thank you" / greetings → a warm, instant spoken reply (no network, no "one moment"). ──
