@@ -260,8 +260,8 @@ class ListenerService : Service() {
                     override fun onCallStateChanged(state: Int) {
                         val wasRinging = ringing
                         ringing = (state == TelephonyManager.CALL_STATE_RINGING)
-                        if (ringing && !wasRinging) { reclaimMicForRing(); duckAudio() }   // win the mic + PAUSE music so you can talk to Friday
-                        else if (!ringing && wasRinging && !inCall) restoreAudio()         // ring ended with no call → resume music
+                        if (ringing && !wasRinging) { reclaimMicForRing(); duckAudio(); onRingStart() }   // win the mic + PAUSE music + screen the caller
+                        else if (!ringing && wasRinging && !inCall) { cancelCallScreen(); restoreAudio() }  // ring ended with no call → resume music
                     }
                 }
                 telephonyCb = cb
@@ -272,8 +272,8 @@ class ListenerService : Service() {
                     override fun onCallStateChanged(state: Int, phoneNumber: String?) {
                         val wasRinging = ringing
                         ringing = (state == TelephonyManager.CALL_STATE_RINGING)
-                        if (ringing && !wasRinging) { reclaimMicForRing(); duckAudio() }   // win the mic + PAUSE music so you can talk to Friday
-                        else if (!ringing && wasRinging && !inCall) restoreAudio()         // ring ended with no call → resume music
+                        if (ringing && !wasRinging) { reclaimMicForRing(); duckAudio(); onRingStart() }   // win the mic + PAUSE music + screen the caller
+                        else if (!ringing && wasRinging && !inCall) { cancelCallScreen(); restoreAudio() }  // ring ended with no call → resume music
                     }
                 }
                 phoneListener = l
@@ -347,6 +347,7 @@ class ListenerService : Service() {
         val active = (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION)
         if (active && !inCall) {
             inCall = true
+            cancelCallScreen()      // the call was answered → don't auto-screen it
             stopCapture()
             startInCallListener()   // listen on VOICE_RECOGNITION (the one channel the OS leaves live mid-call)
             // Turn the speaker on NOW — the call is active and the in-call control bar is rendered, so the
@@ -728,6 +729,65 @@ class ListenerService : Service() {
             else { @Suppress("DEPRECATION") am.abandonAudioFocus(null) }
         } catch (_: Exception) {}
         audioFocusReq = null
+    }
+
+    // ── CALL SCREENING (SpamGuard): auto-send spam / non-contacts to voicemail ───────────────
+    @Volatile private var lastIncomingName: String? = null
+    @Volatile private var lastIncomingDigits: String = ""
+    @Volatile private var ringScreened = false
+    private var screenRunnable1: Runnable? = null
+    private var screenRunnable2: Runnable? = null
+
+    /** A call started ringing → schedule screening once the ring screen (caller + any spam label) renders. */
+    private fun onRingStart() {
+        ringScreened = false
+        lastIncomingName = null
+        lastIncomingDigits = ""
+        if (!Prefs(this).spamGuardEnabled) return
+        cancelCallScreen()
+        // The dialer needs a beat to draw the caller/label; try twice — a carrier "Scam Likely" tag can be late.
+        screenRunnable1 = Runnable { screenIncomingCall() }.also { callHandler.postDelayed(it, 1300L) }
+        screenRunnable2 = Runnable { screenIncomingCall() }.also { callHandler.postDelayed(it, 2600L) }
+    }
+
+    private fun cancelCallScreen() {
+        screenRunnable1?.let { callHandler.removeCallbacks(it) }; screenRunnable1 = null
+        screenRunnable2?.let { callHandler.removeCallbacks(it) }; screenRunnable2 = null
+    }
+
+    /** Read the ring screen, run SpamGuard, and auto-send a flagged caller to voicemail. Fails OPEN. */
+    private fun screenIncomingCall() {
+        if (ringScreened) return
+        if (!ringing || inCall) { cancelCallScreen(); return }       // answered / ended → nothing to screen
+        val prefs = Prefs(this)
+        if (!prefs.spamGuardEnabled) return
+        val a11y = FridayA11yService.instance ?: return               // can't see the screen → let it ring
+        val info = try { a11y.scanRingScreen() } catch (_: Exception) { null } ?: return
+        lastIncomingName = info.name
+        lastIncomingDigits = SpamGuard.last10(info.number)
+
+        // Match-sets from the already-loaded on-device contacts (never leave the phone).
+        val contactNames = HashSet<String>()
+        for (k in contactMap.keys) contactNames.add(k.lowercase())
+        for (v in reverseContactMap.values) contactNames.add(v.lowercase())
+        val contactDigits = HashSet<String>()
+        for (num in contactMap.values) { val dd = last10(num); if (dd.length >= 7) contactDigits.add(dd) }
+
+        val myNpaNxx = prefs.myNumber.filter { it.isDigit() }.let { if (it.length >= 6) it.take(6) else null }
+        val decision = SpamGuard.decide(
+            name = info.name, digits = info.number, spamLabel = info.spam,
+            contactNames = contactNames, contactDigits = contactDigits,
+            allowDigits = prefs.allowList, blockDigits = prefs.blockList,
+            myNpaNxx = myNpaNxx, screenUnknown = prefs.screenUnknownCallers
+        )
+        Log.i(TAG, "SpamGuard: name='${info.name}' num=$lastIncomingDigits spam=${info.spam} -> ${decision.verdict} (${decision.reason})")
+        if (decision.verdict == SpamGuard.Verdict.SCREEN) {
+            ringScreened = true
+            cancelCallScreen()
+            val who = info.name?.takeIf { n -> n.isNotBlank() && n.any { c -> c.isLetter() } && n.length <= 24 }
+            val lead = if (who != null) "$who is ${decision.reason}" else "This caller is ${decision.reason}"
+            CallController.voicemail(applicationContext, "$lead, sir — sending to voicemail.")
+        }
     }
 
     /** Idle wake-word listener (not in a connected call): MIC source + full grammar (incl. contacts). */

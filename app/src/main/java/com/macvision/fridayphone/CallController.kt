@@ -67,8 +67,8 @@ object CallController {
     }
 
     @SuppressLint("MissingPermission")
-    fun voicemail(ctx: Context) {
-        Voice.init(ctx); Voice.say("Sending to voicemail, sir.")
+    fun voicemail(ctx: Context, spoken: String = "Sending to voicemail, sir.") {
+        Voice.init(ctx); Voice.say(spoken)
         var ok = false
         val tm = telecom(ctx)
         if (hasAnswerPerm(ctx) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && tm != null) {

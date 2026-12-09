@@ -150,6 +150,64 @@ class FridayA11yService : AccessibilityService() {
         return best?.text
     }
 
+    /** What SpamGuard reads off the ring screen. */
+    data class IncomingScreen(val name: String?, val number: String?, val spam: Boolean)
+
+    /**
+     * Scan the incoming-call screen for SpamGuard: the caller NAME the dialer resolved, the longest NUMBER
+     * shown, and whether a carrier / caller-ID SPAM label is present. One tree walk (call packages only).
+     * Returns null if no call-UI text is on screen yet (→ fail OPEN: we can't confirm it's spam, so let it ring).
+     */
+    fun scanRingScreen(): IncomingScreen? {
+        val pkgs = listOf(
+            "com.samsung.android.incallui", "com.android.incallui",
+            "com.samsung.android.dialer", "com.android.dialer", "com.google.android.dialer",
+            "com.android.systemui", "com.google.android.apps.googlevoice"
+        )
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        try { rootInActiveWindow?.let { roots.add(it) } } catch (_: Exception) {}
+        try { windows?.forEach { w -> try { w.root?.let { roots.add(it) } } catch (_: Exception) {} } } catch (_: Exception) {}
+        if (roots.isEmpty()) return null
+
+        val chrome = listOf(
+            "incoming", "swipe", "answer", "decline", "reject", "ignore", "remind", "message",
+            "reply", "silence", "call back", "add call", "hold", "mute", "keypad", "speaker",
+            "video", "calling via", "google voice", "mobile", "sim ", "sim1", "sim2", "dual",
+            "carrier", "voicemail", "contacts", "emergency", "slide", "end call", "hang up",
+            "on hold", "merge", "record", "bluetooth", "to answer", "to decline"
+        )
+        data class Cand(val text: String, val area: Int, val digits: Int, val letters: Int)
+        val cands = ArrayList<Cand>()
+        var spam = false
+        var sawAny = false
+        fun walk(n: AccessibilityNodeInfo?) {
+            if (n == null) return
+            if (pkgOk(n, pkgs)) {
+                val t = n.text?.toString()?.trim()
+                if (!t.isNullOrBlank()) {
+                    sawAny = true
+                    val low = t.lowercase()
+                    // A spam label often sits on its OWN line → check every text node, before the chrome filter.
+                    if (SpamGuard.SPAM_LABELS.any { low.contains(it) }) spam = true
+                    if (t.length in 2..40 && chrome.none { low.contains(it) }) {
+                        val b = android.graphics.Rect(); n.getBoundsInScreen(b)
+                        cands.add(Cand(t, b.width() * b.height(), t.count { it.isDigit() }, t.count { it.isLetter() }))
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i))
+        }
+        for (r in roots) walk(r)
+        if (!sawAny) return null   // no call-package text on screen → not the ring UI → fail open
+
+        val nameCand = cands.filter { it.letters >= 2 && it.digits < 7 }.maxByOrNull { it.area }
+        val numberCand = cands.filter { it.digits >= 7 }.maxByOrNull { it.digits }
+        val name = nameCand?.text
+        val number = numberCand?.text?.filter { it.isDigit() }
+        Log.i(ListenerService.TAG, "scanRingScreen: name='$name' number='$number' spam=$spam cands=${cands.size}")
+        return IncomingScreen(name, number, spam)
+    }
+
     fun isTextInputFocused(): Boolean {
         val roots = ArrayList<AccessibilityNodeInfo>()
         try { rootInActiveWindow?.let { roots.add(it) } } catch (_: Exception) {}

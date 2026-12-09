@@ -97,6 +97,19 @@ class MainActivity : AppCompatActivity() {
             refresh()
         }
 
+        // Call screening (SpamGuard): toggle whether non-contacts / spam are auto-sent to voicemail.
+        b.btnScreen.setOnClickListener {
+            val p = Prefs(this)
+            val enable = !p.spamGuardEnabled
+            p.spamGuardEnabled = enable
+            if (enable) p.screenUnknownCallers = true   // Les's policy: screen everyone not in contacts
+            Toast.makeText(this,
+                if (enable) "Call screening ON — non-contacts & spam go to voicemail. Your systems still ring through."
+                else "Call screening OFF — every call rings through.",
+                Toast.LENGTH_LONG).show()
+            refresh()
+        }
+
         // Diagnostics: run each action directly, bypassing the recognizer, to prove the wiring.
         b.btnTestAnswer.setOnClickListener {
             ListenerService.sendCommand(this, ListenerService.ACTION_ANSWER)
@@ -297,5 +310,6 @@ class MainActivity : AppCompatActivity() {
             "Voiceprint lock: OFF (anyone can command)"
         else if (VoiceLock.isEnrolled()) "Voiceprint lock: ON ✓"
         else "Voiceprint lock: ON (not enrolled yet)"
+        b.btnScreen.text = if (Prefs(this).spamGuardEnabled) "Call screening: ON ✓" else "Call screening: OFF"
     }
 }
