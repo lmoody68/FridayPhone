@@ -204,23 +204,35 @@ class ListenerService : Service() {
 
     private fun updateNotif(text: String) = showNotif(buildNotif(text))
 
+    /** (Re)load the phone's contacts into the name->number map and the number->display-name map.
+     *  Called at startup AND at the start of every incoming ring, so a recently added/edited contact
+     *  is recognized immediately (the old startup-only load went stale). No-op without READ_CONTACTS. */
+    private fun reloadContacts() {
+        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+            != PackageManager.PERMISSION_GRANTED) return
+        try {
+            val map = Contacts.load(this)
+            if (map.isEmpty()) return   // keep the previous map rather than wiping to empty on a transient failure
+            contactMap = map
+            // number -> longest display name (so "Friday, who's calling?" says "Justin Moody", not "Justin").
+            val byNum = HashMap<String, String>()
+            for ((name, num) in contactMap) {
+                val k = last10(num); if (k.length < 7) continue
+                val cur = byNum[k]; if (cur == null || name.length > cur.length) byNum[k] = name
+            }
+            reverseContactMap = byNum.mapValues { e ->
+                e.value.split(Regex("\\s+")).joinToString(" ") { w -> w.replaceFirstChar { c -> c.uppercase() } }
+            }
+        } catch (e: Exception) { Log.w(TAG, "reloadContacts failed: ${e.message}") }
+    }
+
     // ── Listening lifecycle ─────────────────────────────────────────────────
     private fun startListening() {
         if (running) return
         running = true
         VoiceLock.load(this)
         Thread { ensureSpeakerModel() }.start()   // load the voiceprint speaker model off the main thread
-        contactMap = Contacts.load(this)   // load phone contacts so "Friday call <name>" works
-        // Build number -> name so "Friday, who's calling?" can name a known caller. Prefer the longest
-        // name key per number (so we say "Justin Moody", not just "Justin").
-        val byNum = HashMap<String, String>()
-        for ((name, num) in contactMap) {
-            val k = last10(num); if (k.length < 7) continue
-            val cur = byNum[k]; if (cur == null || name.length > cur.length) byNum[k] = name
-        }
-        reverseContactMap = byNum.mapValues { e ->
-            e.value.split(Regex("\\s+")).joinToString(" ") { w -> w.replaceFirstChar { c -> c.uppercase() } }
-        }
+        reloadContacts()   // load phone contacts (name<->number) so voice-dial + caller-ID work
         registerCallDetector()
         registerRingDetector()
         if (isCallActive()) { inCall = true; startInCallListener() } else { inCall = false; startIdleListener() }
@@ -752,6 +764,7 @@ class ListenerService : Service() {
         awaitingScreenDecision = false
         lastIncomingName = null
         lastIncomingDigits = ""
+        reloadContacts()   // fresh contacts for THIS call (recently added numbers were being missed)
         if (!Prefs(this).spamGuardEnabled) return
         cancelCallScreen()
         // The dialer needs a beat to draw the caller/label; try twice — a carrier "Scam Likely" tag can be late.
@@ -772,13 +785,19 @@ class ListenerService : Service() {
         if (!prefs.spamGuardEnabled) return
         val a11y = FridayA11yService.instance ?: return               // can't see the screen → let it ring
         val info = try { a11y.scanRingScreen() } catch (_: Exception) { null } ?: return
+        // Prefer the REAL incoming number from the CallScreeningService (if captured in the last 20s) over
+        // the ring-screen scrape, which often has NO number for a saved contact (the dialer shows a name).
+        val realNum = lastRealIncomingNumber?.takeIf {
+            it.any(Char::isDigit) && System.currentTimeMillis() - lastRealIncomingNumberMs < 20_000L
+        }
+        val bestNumber = realNum ?: info.number
         lastIncomingName = info.name
-        lastIncomingDigits = SpamGuard.last10(info.number)
+        lastIncomingDigits = SpamGuard.last10(bestNumber)
 
         // Authoritative contact check FIRST: ask Android directly if this number is saved — this handles
         // every number format AND all contacts (e.g. Kenny saved as "Kenneth"), which the name/heuristic
         // match could miss. A real saved contact rings straight through, no prompt.
-        if (isDeviceContact(info.number)) {
+        if (isDeviceContact(bestNumber)) {
             Log.i(TAG, "SpamGuard: '${info.name}' / $lastIncomingDigits is a saved contact -> ALLOW (ring)")
             ringScreened = true
             return
@@ -793,7 +812,7 @@ class ListenerService : Service() {
 
         val myNpaNxx = prefs.myNumber.filter { it.isDigit() }.let { if (it.length >= 6) it.take(6) else null }
         val decision = SpamGuard.decide(
-            name = info.name, digits = info.number, spamLabel = info.spam,
+            name = info.name, digits = bestNumber, spamLabel = info.spam,
             contactNames = contactNames, contactDigits = contactDigits,
             allowDigits = prefs.allowList, blockDigits = prefs.blockList,
             myNpaNxx = myNpaNxx, screenUnknown = prefs.screenUnknownCallers
@@ -1679,6 +1698,12 @@ class ListenerService : Service() {
 
     companion object {
         const val TAG = "FridayPhone"
+        // The REAL incoming number from the CallScreeningService (FridayCallScreen), with the time it
+        // was captured. SpamGuard trusts it only if fresh (<20s), so a stale number can't match a later
+        // call. This fixes known contacts being mislabeled "not in your contacts" when the ring screen
+        // shows a name (no digits) and the scrape has no number to look up.
+        @Volatile @JvmField var lastRealIncomingNumber: String? = null
+        @Volatile @JvmField var lastRealIncomingNumberMs: Long = 0L
         const val CHANNEL_ID = "friday_listener"
         const val NOTIF_ID = 1001
         const val ACTION_ANSWER = "com.macvision.fridayphone.ANSWER"

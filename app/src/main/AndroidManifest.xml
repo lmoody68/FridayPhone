@@ -70,6 +70,19 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Captures the REAL incoming phone number so saved contacts (and JARVIS's line) are identified
+             correctly — the ring-screen scrape can't see a number when the dialer shows a contact name.
+             Read-only: it allows the call and lets Friday's confirm-first flow decide. Needs the
+             call-screening role (requested in MainActivity). -->
+        <service
+            android:name=".FridayCallScreen"
+            android:permission="android.permission.BIND_SCREENING_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
         <!-- Friday's hands: taps the call buttons (Google Voice "Hang up", incoming Accept/Decline). -->
         <service
             android:name=".FridayA11yService"

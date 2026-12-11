@@ -2,6 +2,8 @@ package com.macvision.fridayphone
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioFormat
@@ -32,6 +34,24 @@ class MainActivity : AppCompatActivity() {
             refresh()
         } else {
             Toast.makeText(this, "Microphone permission is required to listen.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // Result of the call-screening role prompt (grant lets FridayCallScreen read the real incoming number).
+    private val roleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { refresh() }
+    private var roleAsked = false
+
+    /** Ask to be the call-screening app so FridayCallScreen gets the REAL incoming number (so saved
+     *  contacts aren't mislabeled "not in your contacts"). One prompt per session; if declined, the app
+     *  falls back to the ring-screen scrape — no regression. */
+    private fun requestCallScreeningRole() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || roleAsked) return
+        val rm = getSystemService(Context.ROLE_SERVICE) as? RoleManager ?: return
+        if (rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) && !rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
+            roleAsked = true
+            try { roleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)) } catch (_: Exception) {}
         }
     }
 
@@ -236,6 +256,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        requestCallScreeningRole()
     }
 
     private fun requestPermsAndStart() {
